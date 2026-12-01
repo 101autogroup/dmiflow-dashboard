@@ -128,6 +128,14 @@ function buildPeople(sheets) {
 
 async function importSheets(user, sheets) {
   const people = buildPeople(sheets);
+
+  // Everything already on file for this account, in memory: one query, then batched writes
+  const existing = await Owner.find({ accountId: user._id }).lean();
+  const byId = new Map(existing.map(o => [o.externalId, o]));
+  const byKey = new Map();
+  for (const o of existing) for (const k of o.matchKeys || []) if (!byKey.has(k)) byKey.set(k, o);
+
+  const ops = [];
   let created = 0, updated = 0, mergedIntoExisting = 0;
   for (const p of people) {
     const keys = [...mk.buildKeys({ emails: p.emails, phones: p.phones })];
@@ -135,36 +143,45 @@ async function importSheets(user, sheets) {
       deal: p.deal, salesperson: p.salesperson, dealership: p.dealership, notes: p.notes,
       leaseExp: p.leaseExp, doNotContact: p.doNotContact, purchases: p.purchases
     };
-    const same = await Owner.findOne({ accountId: user._id, externalId: p.id });
-    // Already an owner from GHL (or another import row)? Add what we know instead of duplicating.
-    const existing = same || (keys.length ? await Owner.findOne({ accountId: user._id, matchKeys: { $in: keys } }) : null);
-    if (existing) {
-      const allE = uniq([existing.email, ...(existing.otherEmails || []), ...p.emails]);
-      const allP = uniq([mk.normPhone(existing.phone), ...(existing.otherPhones || []), ...p.phones]);
-      existing.otherEmails = allE.filter(e => e !== existing.email);
-      existing.otherPhones = allP.filter(x => x !== mk.normPhone(existing.phone));
-      if (!existing.email && p.emails[0]) existing.email = p.emails[0];
-      if (!existing.phone && p.phones[0]) existing.phone = p.phones[0];
+    const same = byId.get(p.id);
+    const ex = same || keys.map(k => byKey.get(k)).find(Boolean);
+    if (ex) {
+      const allE = uniq([ex.email, ...(ex.otherEmails || []), ...p.emails]);
+      const allP = uniq([mk.normPhone(ex.phone), ...(ex.otherPhones || []), ...p.phones]);
+      const next = { ...ex };
+      next.email = ex.email || p.emails[0] || '';
+      next.phone = ex.phone || p.phones[0] || '';
+      next.otherEmails = allE.filter(e => e !== next.email);
+      next.otherPhones = allP.filter(x => x !== mk.normPhone(next.phone));
       for (const [k, v] of Object.entries(fields)) {
-        if (existing.source === 'ghl' && (k === 'deal')) continue; // keep GHL's deal name
-        if (v != null && v !== '' && !(Array.isArray(v) && !v.length)) existing[k] = v;
+        if (ex.source === 'ghl' && k === 'deal') continue; // keep GHL's deal name
+        if (v != null && v !== '' && !(Array.isArray(v) && !v.length)) next[k] = v;
       }
-      if (!existing.soldAt && p.soldAt) existing.soldAt = p.soldAt;
-      await existing.save();
+      if (!next.soldAt && p.soldAt) next.soldAt = p.soldAt;
+      next.matchKeys = ownerKeys(next);
+      const set = {};
+      for (const k of ['email', 'phone', 'otherEmails', 'otherPhones', 'soldAt', 'matchKeys', ...Object.keys(fields)]) set[k] = next[k];
+      ops.push({ updateOne: { filter: { _id: ex._id }, update: { $set: set } } });
+      for (const k of next.matchKeys) if (!byKey.has(k)) byKey.set(k, next);
       if (same) updated++; else mergedIntoExisting++;
-      await Owner.updateOne({ _id: existing._id }, { $set: { matchKeys: ownerKeys(existing.toObject()) } });
       continue;
     }
-    const doc = await Owner.create({
+    const doc = {
       accountId: user._id, source: 'import', externalId: p.id,
       firstName: p.firstName, lastName: p.lastName,
       email: p.emails[0] || '', phone: p.phones[0] || '',
       otherEmails: p.emails.slice(1), otherPhones: p.phones.slice(1),
-      soldAt: p.soldAt, stage: 'Imported sale', status: 'won', ...fields
-    });
-    await Owner.updateOne({ _id: doc._id }, { $set: { matchKeys: ownerKeys(doc.toObject()) } });
+      soldAt: p.soldAt, stage: 'Imported sale', status: 'won',
+      enrichStatus: 'pending', signals: [], inMarketNow: false, onWebsite30d: false,
+      ...fields
+    };
+    doc.matchKeys = ownerKeys(doc);
+    ops.push({ insertOne: { document: doc } });
+    byId.set(p.id, doc);
+    for (const k of doc.matchKeys) if (!byKey.has(k)) byKey.set(k, doc);
     created++;
   }
+  for (let i = 0; i < ops.length; i += 500) await Owner.bulkWrite(ops.slice(i, i + 500), { ordered: false });
   const sales = people.reduce((n, p) => n + p.purchases.length, 0);
   return { sales, people: people.length, created, updated, mergedIntoExisting, doNotContact: people.filter(p => p.doNotContact).length };
 }

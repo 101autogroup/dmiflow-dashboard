@@ -1,0 +1,62 @@
+<%- include('../layouts/main', { body: `
+<div class="space-y-6 max-w-3xl">
+  <a href="/owners${selected ? '?account=' + esc(selected.id) : ''}" class="inline-flex items-center gap-2 text-surface-400 hover:text-surface-200 transition-colors">
+    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"/></svg>
+    Back to Owners in Market
+  </a>
+
+  <div>
+    <p class="eyebrow">Admin</p>
+    <h1 class="page-title mt-2">Owners in Market settings</h1>
+  </div>
+
+  ${saved ? '<div class="p-3 bg-emerald-500/10 border border-emerald-500/20 rounded-xl text-sm text-emerald-300">Saved. Go back and click Sync now to load sold clients.</div>' : ''}
+
+  <div class="card space-y-2 text-sm">
+    <p class="stat-label">Server keys (set in Vercel &rarr; Settings &rarr; Environment Variables)</p>
+    <p class="${env.ghl ? 'text-emerald-400' : 'text-red-400'}">${env.ghl ? '&check;' : '&times;'} GHL_API_TOKEN ${env.ghl ? 'set' : 'missing: GHL Private Integration token (opportunities + contacts read)'}</p>
+    <p class="${env.al ? 'text-emerald-400' : 'text-red-400'}">${env.al ? '&check;' : '&times;'} AUDIENCELAB_API_KEY ${env.al ? 'set' : 'missing: AudienceLab &rarr; API Keys &rarr; Create'}</p>
+    <p class="${env.cron ? 'text-emerald-400' : 'text-brand-300'}">${env.cron ? '&check;' : '!'} CRON_SECRET ${env.cron ? 'set (daily automatic sync on)' : 'missing: any long random string; without it the daily automatic sync is off'}</p>
+  </div>
+
+  <form method="GET" action="/owners/settings" class="card">
+    <label class="label">Account</label>
+    <select name="account" class="input" onchange="this.form.submit()">
+      ${!selected ? '<option value="">Choose an account</option>' : ''}
+      ${users.map(u => `<option value="${esc(u.id)}" ${selected && u.id === selected.id ? 'selected' : ''}>${esc(u.name)} (${esc(u.email)})${u.pixel ? ' &middot; pixel ' + esc(u.label || u.pixel) : ''}</option>`).join('')}
+    </select>
+  </form>
+
+  ${selected ? `
+  <form method="POST" action="/owners/settings" class="card space-y-4">
+    <input type="hidden" name="account" value="${esc(selected.id)}">
+    <label class="flex items-center gap-3 text-sm text-surface-200">
+      <input type="checkbox" name="enabled" ${selected.enabled ? 'checked' : ''} class="w-4 h-4">
+      Owners in Market is on for ${esc(selected.name)}
+    </label>
+    <div>
+      <label class="label">GHL location (sub-account) ID</label>
+      <input type="text" name="ghlLocationId" value="${esc(selected.ghlLocationId)}" class="input font-mono" placeholder="e.g. V9kspKAvhvrImotpMzui">
+      <p class="text-xs text-surface-500 mt-1">From the GHL URL: app.gohighlevel.com/v2/location/<b>this part</b>/...</p>
+    </div>
+    <div>
+      <label class="label">Sold clients pipeline name</label>
+      <input type="text" name="pipelineName" value="${esc(selected.pipelineName || 'Sold Clients')}" class="input">
+    </div>
+    <div>
+      <label class="label">In-market audience</label>
+      ${audiences.length ? `
+      <select name="audienceId" class="input" onchange="document.getElementById('audName').value = this.options[this.selectedIndex].dataset.name || ''">
+        <option value="" data-name="">None (website visits only)</option>
+        ${audiences.map(a => `<option value="${esc(a.id)}" data-name="${esc(a.name)}" ${a.id === selected.audienceId ? 'selected' : ''}>${esc(a.name)}${a.scheduled_refresh ? ' &middot; auto-refresh' : ''}</option>`).join('')}
+      </select>` : `
+      <input type="text" name="audienceId" value="${esc(selected.audienceId)}" class="input font-mono" placeholder="AudienceLab audience ID">
+      <p class="text-xs text-surface-500 mt-1">${audienceError ? 'Could not list audiences: ' + esc(audienceError) : 'Add AUDIENCELAB_API_KEY to pick from a list.'}</p>`}
+      <input type="hidden" name="audienceName" id="audName" value="${esc(selected.audienceName)}">
+      <p class="text-xs text-surface-500 mt-1">Pick an audience that refreshes automatically, so "shopping now" stays current.</p>
+    </div>
+    <p class="text-xs text-surface-500">Website visits come from this account's assigned pixel ${selected.pixel ? '(<span class="font-mono">' + esc(selected.pixel) + '</span>)' : '<span class="text-brand-300">(none assigned &mdash; set it on the Users page)</span>'}.</p>
+    <button type="submit" class="btn btn-primary">Save</button>
+  </form>` : ''}
+</div>
+` }) %>

@@ -1,0 +1,313 @@
+const express = require('express');
+const crypto = require('crypto');
+const router = express.Router();
+const { requireAuth } = require('../middleware/auth');
+const { requireAdmin } = require('../middleware/admin');
+const User = require('../models/User');
+const Owner = require('../models/Owner');
+const owners = require('../services/owners');
+const al = require('../services/audiencelabApi');
+const ghl = require('../services/ghl');
+
+const PAGE_SIZE = 50;
+const DAY = 86400000;
+
+function esc(s) {
+  if (s == null) return '';
+  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;').replace(/`/g, '&#96;').replace(/\$/g, '&#36;');
+}
+
+function escapeRegex(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
+
+function fmtDate(d, withTime) {
+  if (!d) return '';
+  const o = { timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric', year: 'numeric' };
+  if (withTime) Object.assign(o, { hour: 'numeric', minute: '2-digit' });
+  return new Date(d).toLocaleString('en-US', o);
+}
+
+function fmtPhone(p) {
+  const d = String(p || '').replace(/\D/g, '');
+  const n = d.length === 11 && d[0] === '1' ? d.slice(1) : d;
+  return n.length === 10 ? '(' + n.slice(0, 3) + ') ' + n.slice(3, 6) + '-' + n.slice(6) : String(p || '');
+}
+
+function ago(d) {
+  if (!d) return '';
+  const days = Math.floor((Date.now() - new Date(d)) / DAY);
+  if (days <= 0) return 'today';
+  if (days === 1) return 'yesterday';
+  if (days < 30) return days + ' days ago';
+  const m = Math.round(days / 30);
+  return m < 12 ? m + ' mo ago' : Math.round(days / 365) + ' yr ago';
+}
+
+/**
+ * Which account's owners this request sees. Clients: their own. Admins: any
+ * account with Owners in Market enabled, via ?account=.
+ */
+async function resolveAccount(req) {
+  const me = await User.findById(req.session.user.id);
+  if (!me) return { me: null, account: null, accounts: [] };
+  if (me.role !== 'admin') return { me, account: me.owners && me.owners.enabled ? me : null, accounts: [] };
+  const accounts = await User.find({ 'owners.enabled': true }).select('name pixelLabel').sort({ name: 1 }).lean();
+  const wanted = req.query.account || req.body?.account || (accounts[0] && String(accounts[0]._id));
+  const account = wanted ? await User.findById(wanted) : null;
+  return { me, account: account && account.owners && account.owners.enabled ? account : null, accounts };
+}
+
+function statusOf(o) {
+  if (o.inMarketNow && o.onWebsite30d) return { key: 'hot', label: 'In market + on your site' };
+  if (o.inMarketNow) return { key: 'market', label: 'Shopping now' };
+  if (o.onWebsite30d) return { key: 'site', label: 'On your website' };
+  if (o.reactivatedAt) return { key: 'past', label: 'Was active' };
+  return { key: 'quiet', label: 'Quiet' };
+}
+
+function toRow(o) {
+  const en = o.enriched || {};
+  const website = (o.signals || []).filter(s => s.type === 'website');
+  const lastWeb = website.sort((a, b) => new Date(b.lastAt) - new Date(a.lastAt))[0];
+  const emails = [o.email, ...(en.emails || [])].filter(Boolean).map(e => e.toLowerCase());
+  const phones = [o.phone, ...(en.phones || [])].filter(Boolean).map(fmtPhone);
+  return {
+    id: String(o._id),
+    name: [o.firstName, o.lastName].filter(Boolean).join(' ') || 'Unknown',
+    initials: ((o.firstName || '?')[0] + ((o.lastName || '')[0] || '')).toUpperCase(),
+    deal: o.deal || '',
+    stage: o.stage || '',
+    soldAt: fmtDate(o.soldAt),
+    email: [...new Set(emails)][0] || '',
+    moreEmails: Math.max(0, new Set(emails).size - 1),
+    phone: [...new Set(phones)][0] || '',
+    location: [en.city || o.city, en.state || o.state].filter(Boolean).join(', '),
+    enrichStatus: o.enrichStatus,
+    status: statusOf(o),
+    reactivatedAt: fmtDate(o.reactivatedAt),
+    lastActive: o.lastActiveAt ? ago(o.lastActiveAt) : '',
+    lastActiveTs: o.lastActiveAt ? new Date(o.lastActiveAt).getTime() : 0,
+    lastPage: lastWeb ? lastWeb.lastPage || '' : '',
+    websiteVisits: website.reduce((n, s) => n + (s.visits || 0), 0)
+  };
+}
+
+function buildFilter(accountId, q) {
+  const f = { accountId };
+  if (q.show === 'market') f.inMarketNow = true;
+  else if (q.show === 'site') f.onWebsite30d = true;
+  else if (q.show === 'active') f.reactivatedAt = { $ne: null };
+  else if (q.show === 'quiet') f.reactivatedAt = null;
+  if (q.search) {
+    const rx = new RegExp(escapeRegex(String(q.search).trim()), 'i');
+    f.$or = [{ firstName: rx }, { lastName: rx }, { email: rx }, { phone: rx }, { deal: rx }, { 'enriched.emails': rx }];
+  }
+  return f;
+}
+
+function syncInfo(account) {
+  const s = account.ownersSync || {};
+  return {
+    phase: s.phase || 'idle',
+    running: s.phase && s.phase !== 'idle',
+    lastCompleted: s.lastCompletedAt ? fmtDate(s.lastCompletedAt, true) : '',
+    summary: s.summary || '',
+    error: s.lastError || '',
+    audienceProgress: s.audienceTotalPages ? `${s.audiencePage}/${s.audienceTotalPages}` : ''
+  };
+}
+
+// List
+router.get('/', requireAuth, async (req, res) => {
+  try {
+    const { me, account, accounts } = await resolveAccount(req);
+    const isAdmin = me && me.role === 'admin';
+    const filters = { search: req.query.search || '', show: ['market', 'site', 'active', 'quiet'].includes(req.query.show) ? req.query.show : '' };
+    if (!account) {
+      return res.render('owners/index', { title: 'Owners in Market', esc, notSetUp: true, isAdmin, accounts: [], filters });
+    }
+    const page = Math.max(1, parseInt(req.query.page) || 1);
+    const base = { accountId: account._id };
+    const monthAgo = new Date(Date.now() - 30 * DAY);
+    const [total, matching, inMarket, onSite, newThisMonth, enrichedFound, list, recent] = await Promise.all([
+      Owner.countDocuments(base),
+      Owner.countDocuments(buildFilter(account._id, filters)),
+      Owner.countDocuments({ ...base, inMarketNow: true }),
+      Owner.countDocuments({ ...base, onWebsite30d: true }),
+      Owner.countDocuments({ ...base, reactivatedAt: { $gte: monthAgo } }),
+      Owner.countDocuments({ ...base, enrichStatus: 'found' }),
+      Owner.find(buildFilter(account._id, filters))
+        .sort({ lastActiveAt: -1, soldAt: -1 }).skip((page - 1) * PAGE_SIZE).limit(PAGE_SIZE).lean(),
+      Owner.find({ ...base, lastActiveAt: { $ne: null } }).sort({ lastActiveAt: -1 }).limit(6).lean()
+    ]);
+
+    const acctQs = isAdmin ? 'account=' + encodeURIComponent(String(account._id)) : '';
+    const qs = new URLSearchParams();
+    if (filters.search) qs.set('search', filters.search);
+    if (filters.show) qs.set('show', filters.show);
+    if (isAdmin) qs.set('account', String(account._id));
+
+    res.render('owners/index', {
+      title: 'Owners in Market', esc, notSetUp: false, isAdmin,
+      accounts: accounts.map(a => ({ id: String(a._id), name: a.name, label: a.pixelLabel || '' })),
+      accountId: String(account._id),
+      accountName: account.name,
+      filters, acctQs, qs: qs.toString(),
+      owners: list.map(toRow),
+      recent: recent.map(toRow),
+      stats: { total, inMarket, onSite, newThisMonth, enrichedFound },
+      sync: syncInfo(account),
+      hasAudience: !!(account.owners && account.owners.audienceId),
+      hasPixel: !!account.assignedPixelId,
+      pagination: { page, totalPages: Math.max(1, Math.ceil(matching / PAGE_SIZE)), total: matching }
+    });
+  } catch (err) {
+    console.error('Owners page error:', err);
+    res.status(500).render('error', { title: 'Error', message: 'Failed to load Owners in Market.' });
+  }
+});
+
+// One owner
+router.get('/person/:id', requireAuth, async (req, res) => {
+  try {
+    const { me, account } = await resolveAccount(req);
+    if (!account) return res.redirect('/owners');
+    const o = await Owner.findOne({ _id: req.params.id, accountId: account._id }).lean();
+    if (!o) return res.status(404).render('error', { title: 'Not found', message: 'That customer was not found.' });
+    const signals = (o.signals || []).slice().sort((a, b) => new Date(b.lastAt || b.firstAt) - new Date(a.lastAt || a.firstAt))
+      .map(s => ({
+        type: s.type,
+        title: s.type === 'in_market' ? 'In the market for a vehicle' : 'Visited your website',
+        firstAt: fmtDate(s.firstAt, s.type === 'website'),
+        lastAt: fmtDate(s.lastAt, s.type === 'website'),
+        active: s.active,
+        visits: s.visits || 0,
+        lastPage: s.lastPage || '',
+        matchedOn: s.matchedOn || ''
+      }));
+    res.render('owners/detail', {
+      title: 'Owner', esc, fmtPhone,
+      isAdmin: me.role === 'admin',
+      acctQs: me.role === 'admin' ? 'account=' + encodeURIComponent(String(account._id)) : '',
+      o, row: toRow(o), signals,
+      soldAt: fmtDate(o.soldAt), enrichedAt: fmtDate(o.enrichedAt),
+      reactivatedAt: fmtDate(o.reactivatedAt)
+    });
+  } catch (err) {
+    console.error('Owner detail error:', err);
+    res.status(500).render('error', { title: 'Error', message: 'Failed to load this customer.' });
+  }
+});
+
+// CSV export
+router.get('/export.csv', requireAuth, async (req, res) => {
+  try {
+    const { account } = await resolveAccount(req);
+    if (!account) return res.redirect('/owners');
+    const list = await Owner.find(buildFilter(account._id, req.query)).sort({ lastActiveAt: -1, soldAt: -1 }).limit(20000).lean();
+    const cols = ['First Name', 'Last Name', 'Deal', 'Stage', 'Sold Date', 'Status', 'Reactivated', 'Last Active', 'Email', 'Other Emails', 'Phone', 'Other Phones', 'Address', 'City', 'State', 'ZIP', 'Website Visits', 'Last Page'];
+    const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+    const lines = [cols.map(q).join(',')];
+    for (const o of list) {
+      const r = toRow(o), en = o.enriched || {};
+      lines.push([o.firstName, o.lastName, o.deal, o.stage, r.soldAt, r.status.label, r.reactivatedAt, o.lastActiveAt ? fmtDate(o.lastActiveAt) : '',
+        o.email, (en.emails || []).filter(e => e !== (o.email || '').toLowerCase()).join('; '), fmtPhone(o.phone),
+        (en.phones || []).map(fmtPhone).filter(p => p !== fmtPhone(o.phone)).join('; '),
+        en.address || o.address, en.city || o.city, en.state || o.state, en.zip || o.zip, r.websiteVisits, r.lastPage].map(q).join(','));
+    }
+    res.set('Content-Type', 'text/csv');
+    res.set('Content-Disposition', `attachment; filename="owners-in-market-${new Date().toISOString().slice(0, 10)}.csv"`);
+    res.send(lines.join('\n'));
+  } catch (err) {
+    console.error('Owners export error:', err);
+    res.status(500).send('Export failed');
+  }
+});
+
+// ---------------------------------------------------------------- admin
+
+router.get('/settings', requireAdmin, async (req, res) => {
+  try {
+    const users = await User.find({}).select('name email pixelLabel assignedPixelId owners').sort({ name: 1 }).lean();
+    const selected = users.find(u => String(u._id) === String(req.query.account)) || users.find(u => u.owners && u.owners.enabled) || null;
+    let audiences = [], audienceError = '';
+    if (al.configured()) {
+      try { audiences = await al.listAudiences(); } catch (e) { audienceError = e.message; }
+    }
+    res.render('owners/settings', {
+      title: 'Owners in Market settings', esc, users: users.map(u => ({ id: String(u._id), name: u.name, email: u.email, pixel: u.assignedPixelId || '', label: u.pixelLabel || '' })),
+      selected: selected ? { id: String(selected._id), name: selected.name, pixel: selected.assignedPixelId || '', ...(selected.owners || {}) } : null,
+      audiences, audienceError,
+      env: { ghl: ghl.configured(), al: al.configured(), cron: !!process.env.CRON_SECRET },
+      saved: req.query.saved === '1'
+    });
+  } catch (err) {
+    console.error('Owners settings error:', err);
+    res.status(500).render('error', { title: 'Error', message: 'Failed to load settings.' });
+  }
+});
+
+router.post('/settings', requireAdmin, async (req, res) => {
+  try {
+    const u = await User.findById(req.body.account);
+    if (!u) return res.redirect('/owners/settings');
+    u.owners = {
+      enabled: req.body.enabled === 'on',
+      ghlLocationId: String(req.body.ghlLocationId || '').trim(),
+      pipelineName: String(req.body.pipelineName || 'Sold Clients').trim(),
+      audienceId: String(req.body.audienceId || '').trim(),
+      audienceName: String(req.body.audienceName || '').trim()
+    };
+    // a different audience means old in-market progress no longer applies
+    if (u.ownersSync && u.ownersSync.phase === 'audience') u.ownersSync.phase = 'finish';
+    await u.save();
+    res.redirect('/owners/settings?saved=1&account=' + encodeURIComponent(String(u._id)));
+  } catch (err) {
+    console.error('Owners settings save error:', err);
+    res.status(500).render('error', { title: 'Error', message: 'Failed to save settings.' });
+  }
+});
+
+// One slice of work, called repeatedly by the "Sync now" button
+router.post('/sync-step', requireAdmin, express.json(), async (req, res) => {
+  try {
+    const u = await User.findById(req.body.account);
+    if (!u || !u.owners || !u.owners.enabled) return res.status(400).json({ ok: false, error: 'Owners in Market is not enabled for this account' });
+    const result = await owners.runStep(u, Date.now() + 20000);
+    const prog = await owners.progress(u);
+    res.json({ ok: !result.error, ...result, progress: prog, audience: syncInfo(u).audienceProgress });
+  } catch (err) {
+    console.error('Owners sync-step error:', err);
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+// Daily Vercel cron. Vercel sends "Authorization: Bearer <CRON_SECRET>".
+function cronAuthorized(req) {
+  const secret = process.env.CRON_SECRET;
+  if (!secret) return false;
+  const got = Buffer.from(String(req.headers.authorization || ''));
+  const want = Buffer.from('Bearer ' + secret);
+  return got.length === want.length && crypto.timingSafeEqual(got, want);
+}
+
+router.get('/cron', async (req, res) => {
+  if (!cronAuthorized(req)) return res.status(401).json({ ok: false });
+  const deadline = Date.now() + 240000;
+  const results = [];
+  try {
+    const accounts = await User.find({ 'owners.enabled': true });
+    for (const u of accounts) {
+      let r = { done: false };
+      while (!r.done && Date.now() < deadline) r = await owners.runStep(u, Math.min(deadline, Date.now() + 60000));
+      results.push({ account: u.name, phase: r.phase, done: r.done, error: r.error || '' });
+    }
+    console.log('Owners cron:', JSON.stringify(results));
+    res.json({ ok: true, results });
+  } catch (err) {
+    console.error('Owners cron error:', err);
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+module.exports = router;

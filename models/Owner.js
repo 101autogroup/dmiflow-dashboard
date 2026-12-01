@@ -1,0 +1,76 @@
+const mongoose = require('mongoose');
+
+/**
+ * A past customer (sold client) of one dashboard account, watched for signs
+ * that they are shopping again.
+ *
+ * Owners come from the account's GoHighLevel "Sold Clients" pipeline (one
+ * document per opportunity). Contact details are refreshed through AudienceLab
+ * enrichment, and every way we can recognise the person (emails, hashed emails,
+ * phones, name + ZIP) is kept in `matchKeys`.
+ *
+ * Two kinds of signal mark an owner as reactivated:
+ *   website   - identified by the account's visitor pixel after their sale
+ *   in_market - present in the account's in-market AudienceLab audience
+ */
+const signalSchema = new mongoose.Schema({
+  type: { type: String, enum: ['website', 'in_market'], required: true },
+  // pixel visitor id, or audience id - one signal per source
+  source: { type: String, required: true },
+  firstAt: Date,
+  lastAt: Date,
+  // still true on the latest check (in_market: in today's audience snapshot)
+  active: { type: Boolean, default: true },
+  visits: Number,
+  lastPage: String,
+  matchedOn: String
+}, { _id: false });
+
+const ownerSchema = new mongoose.Schema({
+  accountId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+  source: { type: String, default: 'ghl' },
+  externalId: { type: String, required: true }, // GHL opportunity id
+  contactId: String,
+
+  firstName: String,
+  lastName: String,
+  email: String,
+  phone: String,
+  address: String,
+  city: String,
+  state: String,
+  zip: String,
+
+  deal: String,       // opportunity name
+  stage: String,      // pipeline stage name
+  status: String,     // open / won / lost / abandoned
+  value: Number,
+  soldAt: Date,
+  contactFetchedAt: Date,
+
+  enrichStatus: { type: String, enum: ['pending', 'found', 'not_found', 'error'], default: 'pending' },
+  enrichedAt: Date,
+  enrichError: String,
+  enriched: {
+    emails: [String],
+    phones: [String],
+    hashes: [String],
+    address: String,
+    city: String,
+    state: String,
+    zip: String
+  },
+
+  matchKeys: { type: [String], index: true },
+
+  signals: { type: [signalSchema], default: [] },
+  reactivatedAt: { type: Date, index: true }, // first signal ever
+  lastActiveAt: { type: Date, index: true },  // most recent signal
+  inMarketNow: { type: Boolean, default: false },
+  onWebsite30d: { type: Boolean, default: false }
+}, { timestamps: true, minimize: false });
+
+ownerSchema.index({ accountId: 1, externalId: 1 }, { unique: true });
+ownerSchema.index({ accountId: 1, lastActiveAt: -1 });
+
+module.exports = mongoose.model('Owner', ownerSchema);

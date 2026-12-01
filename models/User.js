@@ -37,6 +37,29 @@ const userSchema = new mongoose.Schema({
     default: '',
     trim: true
   },
+  // Owners in Market: where this account's sold clients come from and which
+  // AudienceLab audience counts as "shopping now"
+  owners: {
+    enabled: { type: Boolean, default: false },
+    ghlLocationId: { type: String, default: '', trim: true },
+    pipelineName: { type: String, default: 'Sold Clients', trim: true },
+    audienceId: { type: String, default: '', trim: true },
+    audienceName: { type: String, default: '', trim: true }
+  },
+  // Progress of the resumable owners job (see services/owners.js)
+  ownersSync: {
+    phase: { type: String, default: 'idle' },
+    runStartedAt: Date,
+    lastStepAt: Date,
+    lastCompletedAt: Date,
+    lastImportAt: Date,
+    audiencePage: { type: Number, default: 0 },
+    audienceTotalPages: { type: Number, default: 0 },
+    audienceRecords: { type: Number, default: 0 },
+    audienceSeen: { type: [mongoose.Schema.Types.ObjectId], default: [] },
+    lastError: { type: String, default: '' },
+    summary: { type: String, default: '' }
+  },
   createdAt: {
     type: Date,
     default: Date.now

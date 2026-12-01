@@ -1,0 +1,216 @@
+<%- include('../layouts/main', { body: `
+<div class="space-y-5 lg:space-y-6 pb-8">
+
+  <!-- Header -->
+  <div class="flex flex-wrap items-end justify-between gap-4">
+    <div>
+      <p class="eyebrow">Owners in Market</p>
+      <h1 class="page-title mt-2">Past customers shopping again</h1>
+      <p class="text-surface-400 text-sm mt-1">Your sold clients, watched daily on your website and in in-market shopper data${!notSetUp ? '<span class="text-surface-200"> &middot; ' + esc(accountName) + '</span>' : ''}</p>
+    </div>
+    ${!notSetUp ? `
+    <div class="flex flex-wrap items-center gap-2">
+      ${isAdmin ? `<a href="/owners/settings?${esc(acctQs)}" class="btn btn-secondary">Settings</a>` : ''}
+      <a href="/owners/export.csv${qs ? '?' + esc(qs) : ''}" class="btn btn-primary">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
+        Export CSV
+      </a>
+    </div>` : ''}
+  </div>
+
+  ${notSetUp ? `
+  <div class="card text-center py-14">
+    <h2 class="text-lg font-semibold text-surface-100">Owners in Market isn't set up yet</h2>
+    <p class="text-surface-400 text-sm mt-1">${isAdmin ? 'Turn it on for an account in <a href="/owners/settings" class="text-brand-400 hover:underline">Owners settings</a>.' : 'Contact DMI Flow to start watching your sold clients for their next purchase.'}</p>
+  </div>
+  ` : `
+
+  ${isAdmin ? `
+  <!-- Admin: account + sync -->
+  <div class="card p-4 sm:p-5">
+    <div class="flex flex-wrap items-start justify-between gap-4">
+      <div class="space-y-2">
+        ${accounts.length > 1 ? `
+        <form method="GET" action="/owners" class="flex items-center gap-2">
+          <span class="font-mono text-[10.5px] font-bold uppercase tracking-[.16em] text-surface-500">Account</span>
+          <select name="account" class="input py-2 max-w-xs text-sm" onchange="this.form.submit()">
+            ${accounts.map(a => `<option value="${esc(a.id)}" ${a.id === accountId ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}
+          </select>
+        </form>` : ''}
+        <p class="stat-label">Sync (admin only)</p>
+        <p class="text-sm text-surface-200" id="ownSyncStatus">${sync.running ? 'In progress: ' + esc(sync.phase) + (sync.audienceProgress ? ' (audience page ' + esc(sync.audienceProgress) + ')' : '') : (sync.lastCompleted ? 'Last completed ' + esc(sync.lastCompleted) : 'Never run')}</p>
+        ${sync.summary ? `<p class="text-xs text-surface-500 max-w-3xl">${esc(sync.summary)}</p>` : ''}
+        ${sync.error ? `<p class="text-xs text-red-400">Last error: ${esc(sync.error)}</p>` : ''}
+        ${!hasPixel ? '<p class="text-xs text-brand-300">No pixel assigned to this account, so website visits are not checked.</p>' : ''}
+        ${!hasAudience ? '<p class="text-xs text-brand-300">No in-market audience chosen in settings, so only website visits are checked.</p>' : ''}
+      </div>
+      <button type="button" id="ownSyncBtn" class="btn btn-primary text-sm">${sync.running ? 'Continue sync' : 'Sync now'}</button>
+    </div>
+    <p id="ownSyncLog" class="text-xs text-surface-400 mt-3 font-mono"></p>
+  </div>
+  <script>
+  (function () {
+    var btn = document.getElementById('ownSyncBtn');
+    var log = document.getElementById('ownSyncLog');
+    var ACCOUNT = "${esc(accountId)}";
+    function step() {
+      return fetch('/owners/sync-step', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify({ account: ACCOUNT }) })
+        .then(function (r) { return r.json(); });
+    }
+    btn.addEventListener('click', function () {
+      btn.disabled = true;
+      btn.textContent = 'Syncing...';
+      (function loop() {
+        step().then(function (r) {
+          var p = r.progress || {};
+          log.textContent = 'Step: ' + (r.phase || '') + ' | sold clients: ' + (p.total || 0) +
+            ' | contacts left: ' + (p.contactsLeft || 0) + ' | enrichment left: ' + (p.enrichLeft || 0) +
+            (r.audience ? ' | audience page ' + r.audience : '') + (r.error ? ' | ERROR: ' + r.error : '');
+          if (r.done) { btn.textContent = r.error ? 'Stopped' : 'Done'; setTimeout(function () { location.reload(); }, 1200); }
+          else loop();
+        }).catch(function (e) { log.textContent = 'Request failed: ' + e.message + ' - click to continue'; btn.disabled = false; btn.textContent = 'Continue sync'; });
+      })();
+    });
+  })();
+  </script>
+  ` : ''}
+
+  <!-- KPIs -->
+  <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+    <div class="kpi">
+      <p class="stat-label">Sold clients watched</p>
+      <p class="kpi-value">${stats.total.toLocaleString()}</p>
+      <p class="text-xs text-surface-500 mt-1">${stats.enrichedFound.toLocaleString()} with refreshed contact info</p>
+    </div>
+    <a href="/owners?show=market${acctQs ? '&' + esc(acctQs) : ''}" class="kpi kpi-green block hover:border-brand-500/40 transition-colors">
+      <p class="stat-label">Shopping now</p>
+      <p class="kpi-value text-emerald-400">${stats.inMarket.toLocaleString()}</p>
+      <p class="text-xs text-surface-500 mt-1">in today's in-market data &middot; view &rarr;</p>
+    </a>
+    <a href="/owners?show=site${acctQs ? '&' + esc(acctQs) : ''}" class="kpi block hover:border-brand-500/40 transition-colors">
+      <p class="stat-label">On your website</p>
+      <p class="kpi-value text-brand-400">${stats.onSite.toLocaleString()}</p>
+      <p class="text-xs text-surface-500 mt-1">last 30 days &middot; view &rarr;</p>
+    </a>
+    <a href="/owners?show=active${acctQs ? '&' + esc(acctQs) : ''}" class="kpi block hover:border-brand-500/40 transition-colors">
+      <p class="stat-label">Reactivated, 30 days</p>
+      <p class="kpi-value">${stats.newThisMonth.toLocaleString()}</p>
+      <p class="text-xs text-surface-500 mt-1">first signal in the last 30 days</p>
+    </a>
+  </div>
+
+  <!-- Recently active -->
+  ${recent.length ? `
+  <div>
+    <p class="eyebrow">Recently active</p>
+    <p class="text-sm text-surface-400 mt-1 mb-3">Sold clients with the newest buying signals. Reach out before another dealer does.</p>
+    <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 sm:gap-4">
+      ${recent.map(h => `
+      <a href="/owners/person/${esc(h.id)}${acctQs ? '?' + esc(acctQs) : ''}" class="card p-4 sm:p-5 block hover:border-brand-500/30 transition-colors">
+        <div class="flex items-start gap-3">
+          <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-brand-300 to-brand-600 text-[#1c0e00] font-display font-bold flex items-center justify-center flex-shrink-0">${esc(h.initials)}</div>
+          <div class="min-w-0 flex-1">
+            <div class="flex items-center justify-between gap-2">
+              <span class="font-display font-semibold text-surface-50 truncate">${esc(h.name)}</span>
+              <span class="badge ${h.status.key === 'hot' || h.status.key === 'market' ? 'badge-success' : h.status.key === 'site' ? 'badge-hot' : 'badge-default'}">${esc(h.status.label)}</span>
+            </div>
+            <p class="text-xs text-surface-500 truncate">${esc(h.deal)}${h.soldAt ? ' &middot; sold ' + esc(h.soldAt) : ''}</p>
+          </div>
+        </div>
+        <div class="mt-3 text-xs space-y-1">
+          <p class="text-surface-300">Active ${esc(h.lastActive)}${h.reactivatedAt ? ' &middot; first signal ' + esc(h.reactivatedAt) : ''}</p>
+          ${h.phone ? `<p class="text-surface-200 tabular-nums">${esc(h.phone)}</p>` : ''}
+          ${h.email ? `<p class="text-surface-400 truncate">${esc(h.email)}</p>` : ''}
+        </div>
+      </a>`).join('')}
+    </div>
+  </div>` : ''}
+
+  <!-- Filters -->
+  <div class="card p-4 sm:p-5">
+    <form action="/owners" method="GET" class="grid grid-cols-2 md:grid-cols-4 gap-3 items-end">
+      ${isAdmin ? `<input type="hidden" name="account" value="${esc(accountId)}">` : ''}
+      <div class="col-span-2">
+        <label class="label">Search</label>
+        <input type="text" name="search" value="${esc(filters.search)}" placeholder="Name, email, phone, deal" class="input py-2.5">
+      </div>
+      <div>
+        <label class="label">Show</label>
+        <select name="show" class="input py-2.5">
+          <option value="" ${!filters.show ? 'selected' : ''}>All sold clients</option>
+          <option value="market" ${filters.show === 'market' ? 'selected' : ''}>Shopping now</option>
+          <option value="site" ${filters.show === 'site' ? 'selected' : ''}>On website (30 days)</option>
+          <option value="active" ${filters.show === 'active' ? 'selected' : ''}>Any signal ever</option>
+          <option value="quiet" ${filters.show === 'quiet' ? 'selected' : ''}>No signal yet</option>
+        </select>
+      </div>
+      <div class="flex gap-2 justify-end">
+        <a href="/owners${acctQs ? '?' + esc(acctQs) : ''}" class="btn btn-secondary text-sm py-2">Clear</a>
+        <button type="submit" class="btn btn-primary text-sm py-2">Apply</button>
+      </div>
+    </form>
+    <p class="text-sm text-surface-400 mt-3">${pagination.total.toLocaleString()} ${pagination.total === 1 ? 'customer' : 'customers'}</p>
+  </div>
+
+  <!-- Table -->
+  <div class="table-container">
+    <table class="table">
+      <thead>
+        <tr>
+          <th>Customer</th>
+          <th>Status</th>
+          <th>First signal</th>
+          <th>Last active</th>
+          <th>Contact</th>
+          <th>Deal</th>
+          <th>Sold</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        ${owners.length === 0 ? `
+        <tr><td colspan="8" class="text-center py-14 text-surface-400">${stats.total ? 'No customers match these filters' : 'No sold clients loaded yet' + (isAdmin ? ' &mdash; click Sync now' : '')}</td></tr>
+        ` : owners.map(v => `
+        <tr>
+          <td>
+            <div class="flex items-center gap-3">
+              <div class="w-8 h-8 rounded-lg bg-surface-800 border border-white/10 text-surface-200 text-xs font-display font-bold flex items-center justify-center flex-shrink-0">${esc(v.initials)}</div>
+              <div class="min-w-0">
+                <a href="/owners/person/${esc(v.id)}${acctQs ? '?' + esc(acctQs) : ''}" class="font-medium text-surface-100 hover:text-brand-300">${esc(v.name)}</a>
+                ${v.location ? `<div class="text-xs text-surface-500">${esc(v.location)}</div>` : ''}
+              </div>
+            </div>
+          </td>
+          <td class="whitespace-nowrap"><span class="badge ${v.status.key === 'hot' || v.status.key === 'market' ? 'badge-success' : v.status.key === 'site' ? 'badge-hot' : 'badge-default'}">${esc(v.status.label)}</span></td>
+          <td class="whitespace-nowrap text-surface-300">${esc(v.reactivatedAt) || '<span class="text-surface-600">&mdash;</span>'}</td>
+          <td class="whitespace-nowrap text-surface-300">${esc(v.lastActive) || '<span class="text-surface-600">&mdash;</span>'}</td>
+          <td class="text-sm">
+            ${v.phone ? `<span class="block text-surface-200 whitespace-nowrap tabular-nums select-all">${esc(v.phone)}</span>` : ''}
+            ${v.email ? `<span class="block text-surface-400 truncate max-w-[220px] select-all">${esc(v.email)}${v.moreEmails ? ' <span class="text-surface-500">+' + v.moreEmails + '</span>' : ''}</span>` : ''}
+            ${!v.phone && !v.email ? '<span class="text-surface-600">&mdash;</span>' : ''}
+          </td>
+          <td class="max-w-[220px]"><span class="block truncate text-surface-200">${esc(v.deal)}</span><span class="text-xs text-surface-500">${esc(v.stage)}</span></td>
+          <td class="whitespace-nowrap text-surface-300">${esc(v.soldAt)}</td>
+          <td><a href="/owners/person/${esc(v.id)}${acctQs ? '?' + esc(acctQs) : ''}" class="btn btn-secondary text-xs py-1.5 px-3">View</a></td>
+        </tr>
+        `).join('')}
+      </tbody>
+    </table>
+  </div>
+
+  ${pagination.totalPages > 1 ? `
+  <div class="flex items-center justify-center gap-2">
+    ${pagination.page > 1 ? `<a href="/owners?${esc(qs)}${qs ? '&' : ''}page=${pagination.page - 1}" class="btn btn-secondary text-sm">Previous</a>` : ''}
+    <span class="text-sm text-surface-400 font-mono">Page ${pagination.page} / ${pagination.totalPages}</span>
+    ${pagination.page < pagination.totalPages ? `<a href="/owners?${esc(qs)}${qs ? '&' : ''}page=${pagination.page + 1}" class="btn btn-secondary text-sm">Next</a>` : ''}
+  </div>` : ''}
+
+  <p class="text-xs text-surface-500 leading-relaxed">
+    <b class="text-surface-400">Shopping now</b> means the customer is in today's in-market shopper audience. <b class="text-surface-400">On your website</b> means your visitor pixel identified them on your site in the last 30 days.
+    Website visits in the first 14 days after a sale and in-market data in the first 60 days are ignored, so a new delivery doesn't show as shopping.
+    The first in-market date is the day tracking first saw them, not necessarily the day they started shopping.
+    Contact these customers only through channels they have agreed to, and follow privacy, email (CAN-SPAM) and calling/texting (TCPA) rules.
+  </p>
+  `}
+</div>
+` }) %>

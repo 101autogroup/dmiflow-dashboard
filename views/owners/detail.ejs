@@ -1,0 +1,69 @@
+<%- include('../layouts/main', { body: `
+<div class="space-y-6">
+  <a href="/owners${acctQs ? '?' + esc(acctQs) : ''}" class="inline-flex items-center gap-2 text-surface-400 hover:text-surface-200 transition-colors">
+    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"/></svg>
+    Back to Owners in Market
+  </a>
+
+  <div class="card">
+    <div class="flex flex-wrap items-start justify-between gap-4">
+      <div>
+        <p class="eyebrow">Sold client</p>
+        <div class="flex flex-wrap items-center gap-3 mt-2">
+          <h1 class="page-title">${esc(row.name)}</h1>
+          <span class="badge ${row.status.key === 'hot' || row.status.key === 'market' ? 'badge-success' : row.status.key === 'site' ? 'badge-hot' : 'badge-default'}">${esc(row.status.label)}</span>
+        </div>
+        <p class="text-surface-400 mt-1">${esc(o.deal)}${o.stage ? ' &middot; ' + esc(o.stage) : ''}</p>
+      </div>
+      <div class="flex flex-wrap gap-6 text-sm">
+        <div><p class="stat-label mb-1">Sold</p><p class="text-surface-100">${esc(soldAt) || '&mdash;'}</p></div>
+        <div><p class="stat-label mb-1">First signal</p><p class="text-surface-100">${esc(reactivatedAt) || '&mdash;'}</p></div>
+        <div><p class="stat-label mb-1">Last active</p><p class="text-surface-100">${esc(row.lastActive) || '&mdash;'}</p></div>
+      </div>
+    </div>
+
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mt-6 text-sm">
+      <div>
+        <p class="stat-label mb-1">Email</p>
+        ${[o.email, ...((o.enriched || {}).emails || [])].filter(Boolean).filter((e, i, a) => a.indexOf(e) === i).map((e, i) => `<p class="${i ? 'text-surface-300' : 'text-surface-100'} select-all break-all">${esc(e)}${i ? ' <span class="text-xs text-surface-500">(found by enrichment)</span>' : ''}</p>`).join('') || '<p class="text-surface-600">&mdash;</p>'}
+      </div>
+      <div>
+        <p class="stat-label mb-1">Phone</p>
+        ${[o.phone, ...((o.enriched || {}).phones || [])].filter(Boolean).map(fmtPhone).filter((e, i, a) => a.indexOf(e) === i).map((p, i) => `<p class="${i ? 'text-surface-300' : 'text-surface-100'} tabular-nums select-all">${esc(p)}${i ? ' <span class="text-xs text-surface-500">(found by enrichment)</span>' : ''}</p>`).join('') || '<p class="text-surface-600">&mdash;</p>'}
+      </div>
+      <div>
+        <p class="stat-label mb-1">Address in GHL</p>
+        <p class="text-surface-200">${esc([o.address, o.city, o.state, o.zip].filter(Boolean).join(', ')) || '&mdash;'}</p>
+      </div>
+      <div>
+        <p class="stat-label mb-1">Current address (enrichment)</p>
+        <p class="text-surface-200">${esc([(o.enriched || {}).address, (o.enriched || {}).city, (o.enriched || {}).state, (o.enriched || {}).zip].filter(Boolean).join(', ')) || '&mdash;'}</p>
+        <p class="text-xs text-surface-500 mt-1">${o.enrichStatus === 'found' ? 'Enriched ' + esc(enrichedAt) : o.enrichStatus === 'not_found' ? 'No match found in enrichment (' + esc(enrichedAt) + ')' : o.enrichStatus === 'error' ? 'Enrichment error' + (isAdmin && o.enrichError ? ': ' + esc(o.enrichError) : '') : 'Not enriched yet'}</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2 class="text-lg font-semibold text-surface-100 mb-4">Buying signals (${signals.length})</h2>
+    ${signals.length === 0 ? `
+    <p class="text-surface-400 text-sm">No signs of shopping since this sale. We check every day.</p>
+    ` : `
+    <ol class="space-y-4">
+      ${signals.map(s => `
+      <li class="flex gap-3">
+        <span class="mt-1.5 w-2.5 h-2.5 rounded-full flex-shrink-0 ${s.type === 'in_market' ? 'bg-emerald-400' : 'bg-brand-500'}"></span>
+        <div class="min-w-0">
+          <p class="text-surface-100 font-medium">${esc(s.title)}${s.type === 'in_market' ? (s.active ? ' <span class="badge badge-success ml-1">now</span>' : ' <span class="badge badge-default ml-1">ended</span>') : ''}</p>
+          <p class="text-sm text-surface-400">
+            ${s.type === 'website'
+              ? 'First visit ' + esc(s.firstAt) + (s.lastAt && s.lastAt !== s.firstAt ? ' &middot; last visit ' + esc(s.lastAt) : '') + ' &middot; ' + s.visits + ' page view' + (s.visits === 1 ? '' : 's')
+              : 'First seen ' + esc(s.firstAt) + ' &middot; last seen ' + esc(s.lastAt)}
+          </p>
+          ${s.lastPage ? `<a href="${esc(s.lastPage)}" target="_blank" rel="noopener noreferrer" class="text-xs font-mono text-brand-300 hover:underline break-all">${esc(s.lastPage)}</a>` : ''}
+          ${s.matchedOn ? `<p class="text-xs text-surface-500">Matched on ${esc(s.matchedOn)}</p>` : ''}
+        </div>
+      </li>`).join('')}
+    </ol>`}
+  </div>
+</div>
+` }) %>

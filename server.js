@@ -14,6 +14,7 @@ const agentChangeRequestsRoutes = require('./routes/agentChangeRequests');
 const adminRoutes = require('./routes/admin');
 const visitorsRoutes = require('./routes/visitors');
 const pixelWebhookRoutes = require('./routes/pixelWebhook');
+const ownersRoutes = require('./routes/owners');
 
 const app = express();
 
@@ -111,6 +112,7 @@ app.use('/agents', agentsRoutes);
 app.use('/agent-change-requests', agentChangeRequestsRoutes);
 app.use('/admin', adminRoutes);
 app.use('/visitors', visitorsRoutes);
+app.use('/owners', ownersRoutes);
 
 // Home redirect
 app.get('/', (req, res) => {

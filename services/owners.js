@@ -31,9 +31,9 @@ const CONTACT_REFRESH_DAYS = 7;
 function ownerKeys(o) {
   const en = o.enriched || {};
   return [...mk.buildKeys({
-    emails: [o.email, ...(en.emails || [])],
+    emails: [o.email, ...(o.otherEmails || []), ...(en.emails || [])],
     hashes: en.hashes || [],
-    phones: [o.phone, ...(en.phones || [])],
+    phones: [o.phone, ...(o.otherPhones || []), ...(en.phones || [])],
     firstName: o.firstName,
     lastName: o.lastName,
     zips: [o.zip, en.zip]
@@ -70,6 +70,14 @@ async function importFromGhl(user) {
       value: Number(o.monetaryValue) || 0,
       soldAt: o.createdAt ? new Date(o.createdAt) : null
     };
+    // A sale imported from a spreadsheet becomes this GHL opportunity instead of a duplicate
+    if (!(await Owner.exists({ accountId: user._id, externalId: String(o.id) }))) {
+      const keys = [...mk.buildKeys({ emails: [c.email], phones: [c.phone] })];
+      if (keys.length) {
+        const imp = await Owner.findOne({ accountId: user._id, source: 'import', matchKeys: { $in: keys } }).select('_id').lean();
+        if (imp) await Owner.updateOne({ _id: imp._id }, { $set: { externalId: String(o.id), source: 'ghl' } });
+      }
+    }
     const r = await Owner.updateOne(
       { accountId: user._id, externalId: String(o.id) },
       {

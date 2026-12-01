@@ -8,6 +8,7 @@ const Owner = require('../models/Owner');
 const owners = require('../services/owners');
 const al = require('../services/audiencelabApi');
 const ghl = require('../services/ghl');
+const ownerImport = require('../services/ownerImport');
 
 const PAGE_SIZE = 50;
 const DAY = 86400000;
@@ -69,8 +70,8 @@ function toRow(o) {
   const en = o.enriched || {};
   const website = (o.signals || []).filter(s => s.type === 'website');
   const lastWeb = website.sort((a, b) => new Date(b.lastAt) - new Date(a.lastAt))[0];
-  const emails = [o.email, ...(en.emails || [])].filter(Boolean).map(e => e.toLowerCase());
-  const phones = [o.phone, ...(en.phones || [])].filter(Boolean).map(fmtPhone);
+  const emails = [o.email, ...(o.otherEmails || []), ...(en.emails || [])].filter(Boolean).map(e => e.toLowerCase());
+  const phones = [o.phone, ...(o.otherPhones || []), ...(en.phones || [])].filter(Boolean).map(fmtPhone);
   return {
     id: String(o._id),
     name: [o.firstName, o.lastName].filter(Boolean).join(' ') || 'Unknown',
@@ -88,7 +89,10 @@ function toRow(o) {
     lastActive: o.lastActiveAt ? ago(o.lastActiveAt) : '',
     lastActiveTs: o.lastActiveAt ? new Date(o.lastActiveAt).getTime() : 0,
     lastPage: lastWeb ? lastWeb.lastPage || '' : '',
-    websiteVisits: website.reduce((n, s) => n + (s.visits || 0), 0)
+    websiteVisits: website.reduce((n, s) => n + (s.visits || 0), 0),
+    doNotContact: !!o.doNotContact,
+    purchases: (o.purchases || []).length,
+    imported: o.source === 'import'
   };
 }
 
@@ -100,7 +104,7 @@ function buildFilter(accountId, q) {
   else if (q.show === 'quiet') f.reactivatedAt = null;
   if (q.search) {
     const rx = new RegExp(escapeRegex(String(q.search).trim()), 'i');
-    f.$or = [{ firstName: rx }, { lastName: rx }, { email: rx }, { phone: rx }, { deal: rx }, { 'enriched.emails': rx }];
+    f.$or = [{ firstName: rx }, { lastName: rx }, { email: rx }, { phone: rx }, { deal: rx }, { salesperson: rx }, { dealership: rx }, { otherEmails: rx }, { 'enriched.emails': rx }];
   }
   return f;
 }
@@ -205,15 +209,16 @@ router.get('/export.csv', requireAuth, async (req, res) => {
     const { account } = await resolveAccount(req);
     if (!account) return res.redirect('/owners');
     const list = await Owner.find(buildFilter(account._id, req.query)).sort({ lastActiveAt: -1, soldAt: -1 }).limit(20000).lean();
-    const cols = ['First Name', 'Last Name', 'Deal', 'Stage', 'Sold Date', 'Status', 'Reactivated', 'Last Active', 'Email', 'Other Emails', 'Phone', 'Other Phones', 'Address', 'City', 'State', 'ZIP', 'Website Visits', 'Last Page'];
+    const cols = ['First Name', 'Last Name', 'Deal', 'Stage', 'Sold Date', 'Status', 'Reactivated', 'Last Active', 'Email', 'Other Emails', 'Phone', 'Other Phones', 'Address', 'City', 'State', 'ZIP', 'Website Visits', 'Last Page', 'Salesperson', 'Dealership', 'Purchases', 'Do Not Contact', 'Notes', 'Source'];
     const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
     const lines = [cols.map(q).join(',')];
     for (const o of list) {
       const r = toRow(o), en = o.enriched || {};
       lines.push([o.firstName, o.lastName, o.deal, o.stage, r.soldAt, r.status.label, r.reactivatedAt, o.lastActiveAt ? fmtDate(o.lastActiveAt) : '',
-        o.email, (en.emails || []).filter(e => e !== (o.email || '').toLowerCase()).join('; '), fmtPhone(o.phone),
-        (en.phones || []).map(fmtPhone).filter(p => p !== fmtPhone(o.phone)).join('; '),
-        en.address || o.address, en.city || o.city, en.state || o.state, en.zip || o.zip, r.websiteVisits, r.lastPage].map(q).join(','));
+        o.email, [...(o.otherEmails || []), ...(en.emails || [])].filter((e, i, a) => e !== (o.email || '').toLowerCase() && a.indexOf(e) === i).join('; '), fmtPhone(o.phone),
+        [...(o.otherPhones || []), ...(en.phones || [])].map(fmtPhone).filter((p, i, a) => p !== fmtPhone(o.phone) && a.indexOf(p) === i).join('; '),
+        en.address || o.address, en.city || o.city, en.state || o.state, en.zip || o.zip, r.websiteVisits, r.lastPage,
+        o.salesperson, o.dealership, (o.purchases || []).length || 1, o.doNotContact ? 'YES' : '', o.notes, o.source === 'import' ? 'Spreadsheet' : 'GHL'].map(q).join(','));
     }
     res.set('Content-Type', 'text/csv');
     res.set('Content-Disposition', `attachment; filename="owners-in-market-${new Date().toISOString().slice(0, 10)}.csv"`);
@@ -265,6 +270,22 @@ router.post('/settings', requireAdmin, async (req, res) => {
   } catch (err) {
     console.error('Owners settings save error:', err);
     res.status(500).render('error', { title: 'Error', message: 'Failed to save settings.' });
+  }
+});
+
+// Spreadsheet import of past sales (sheets parsed in the browser, rows keyed by header)
+router.post('/import', requireAdmin, express.json({ limit: '8mb' }), async (req, res) => {
+  try {
+    const u = await User.findById(req.body.account);
+    if (!u || !u.owners || !u.owners.enabled) return res.status(400).json({ ok: false, error: 'Owners in Market is not enabled for this account' });
+    const sheets = Array.isArray(req.body.sheets) ? req.body.sheets : [];
+    if (!sheets.length) return res.status(400).json({ ok: false, error: 'No rows found in the file' });
+    const result = await ownerImport.importSheets(u, sheets);
+    console.log('Owners import:', u.name, JSON.stringify(result));
+    res.json({ ok: true, ...result });
+  } catch (err) {
+    console.error('Owners import error:', err);
+    res.status(500).json({ ok: false, error: err.message });
   }
 });
 

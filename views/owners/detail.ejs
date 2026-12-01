@@ -25,11 +25,11 @@
     <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mt-6 text-sm">
       <div>
         <p class="stat-label mb-1">Email</p>
-        ${[o.email, ...((o.enriched || {}).emails || [])].filter(Boolean).filter((e, i, a) => a.indexOf(e) === i).map((e, i) => `<p class="${i ? 'text-surface-300' : 'text-surface-100'} select-all break-all">${esc(e)}${i ? ' <span class="text-xs text-surface-500">(found by enrichment)</span>' : ''}</p>`).join('') || '<p class="text-surface-600">&mdash;</p>'}
+        ${[o.email, ...(o.otherEmails || []), ...((o.enriched || {}).emails || [])].filter(Boolean).filter((e, i, a) => a.indexOf(e) === i).map((e, i) => `<p class="${i ? 'text-surface-300' : 'text-surface-100'} select-all break-all">${esc(e)}${((o.enriched || {}).emails || []).includes(e) && e !== o.email && !(o.otherEmails || []).includes(e) ? ' <span class="text-xs text-surface-500">(found by enrichment)</span>' : ''}</p>`).join('') || '<p class="text-surface-600">&mdash;</p>'}
       </div>
       <div>
         <p class="stat-label mb-1">Phone</p>
-        ${[o.phone, ...((o.enriched || {}).phones || [])].filter(Boolean).map(fmtPhone).filter((e, i, a) => a.indexOf(e) === i).map((p, i) => `<p class="${i ? 'text-surface-300' : 'text-surface-100'} tabular-nums select-all">${esc(p)}${i ? ' <span class="text-xs text-surface-500">(found by enrichment)</span>' : ''}</p>`).join('') || '<p class="text-surface-600">&mdash;</p>'}
+        ${[o.phone, ...(o.otherPhones || []), ...((o.enriched || {}).phones || [])].filter(Boolean).map(fmtPhone).filter((e, i, a) => a.indexOf(e) === i).map((p, i) => `<p class="${i ? 'text-surface-300' : 'text-surface-100'} tabular-nums select-all">${esc(p)}${((o.enriched || {}).phones || []).map(fmtPhone).includes(p) && ![o.phone, ...(o.otherPhones || [])].map(fmtPhone).includes(p) ? ' <span class="text-xs text-surface-500">(found by enrichment)</span>' : ''}</p>`).join('') || '<p class="text-surface-600">&mdash;</p>'}
       </div>
       <div>
         <p class="stat-label mb-1">Address in GHL</p>
@@ -42,6 +42,24 @@
       </div>
     </div>
   </div>
+
+  ${o.doNotContact ? '<div class="p-3 bg-red-500/10 border border-red-500/20 rounded-xl text-sm text-red-300">Marked do not contact in your sales log' + (o.notes ? ': ' + esc(o.notes) : '') + '</div>' : ''}
+
+  ${o.salesperson || o.dealership || o.notes || o.leaseExp || (o.purchases || []).length > 1 ? `
+  <div class="card">
+    <h2 class="text-lg font-semibold text-surface-100 mb-4">From your sales log</h2>
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
+      <div><p class="stat-label mb-1">Salesperson</p><p class="text-surface-200">${esc(o.salesperson) || '&mdash;'}</p></div>
+      <div><p class="stat-label mb-1">Dealership</p><p class="text-surface-200">${esc(o.dealership) || '&mdash;'}</p></div>
+      <div><p class="stat-label mb-1">Lease expires</p><p class="text-surface-200">${esc(o.leaseExp) || '&mdash;'}</p></div>
+      <div><p class="stat-label mb-1">Notes</p><p class="text-surface-200">${esc(o.notes) || '&mdash;'}</p></div>
+    </div>
+    ${(o.purchases || []).length ? `
+    <p class="stat-label mt-5 mb-2">Purchases (${o.purchases.length})</p>
+    <ul class="space-y-1 text-sm">
+      ${o.purchases.map(p => `<li class="text-surface-200">${esc(p.soldAt ? new Date(p.soldAt).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric' }) : '')} &middot; ${esc(p.deal)}${p.dealership ? ' <span class="text-surface-500">&middot; ' + esc(p.dealership) + '</span>' : ''}</li>`).join('')}
+    </ul>` : ''}
+  </div>` : ''}
 
   <div class="card">
     <h2 class="text-lg font-semibold text-surface-100 mb-4">Buying signals (${signals.length})</h2>

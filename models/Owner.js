@@ -28,8 +28,8 @@ const signalSchema = new mongoose.Schema({
 
 const ownerSchema = new mongoose.Schema({
   accountId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
-  source: { type: String, default: 'ghl' },
-  externalId: { type: String, required: true }, // GHL opportunity id
+  source: { type: String, default: 'ghl' }, // ghl | import
+  externalId: { type: String, required: true }, // GHL opportunity id, or imp:<hash> for imports
   contactId: String,
 
   firstName: String,
@@ -47,6 +47,16 @@ const ownerSchema = new mongoose.Schema({
   value: Number,
   soldAt: Date,
   contactFetchedAt: Date,
+
+  // From a spreadsheet import (past sales that never made it into GHL)
+  salesperson: String,
+  dealership: String,
+  notes: String,
+  leaseExp: String,
+  doNotContact: { type: Boolean, default: false },
+  otherEmails: [String],
+  otherPhones: [String],
+  purchases: { type: [{ soldAt: Date, deal: String, dealership: String, _id: false }], default: [] },
 
   enrichStatus: { type: String, enum: ['pending', 'found', 'not_found', 'error'], default: 'pending' },
   enrichedAt: Date,

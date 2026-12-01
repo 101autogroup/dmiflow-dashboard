@@ -44,7 +44,10 @@
         ${!hasPixel ? '<p class="text-xs text-brand-300">No pixel assigned to this account, so website visits are not checked.</p>' : ''}
         ${!hasAudience ? '<p class="text-xs text-brand-300">No in-market audience chosen in settings, so only website visits are checked.</p>' : ''}
       </div>
-      <button type="button" id="ownSyncBtn" class="btn btn-primary text-sm">${sync.running ? 'Continue sync' : 'Sync now'}</button>
+      <div class="flex flex-wrap gap-2">
+        <label class="btn btn-secondary text-sm cursor-pointer">Import sold clients (CSV)<input type="file" id="ownImportFile" class="hidden"></label>
+        <button type="button" id="ownSyncBtn" class="btn btn-primary text-sm">${sync.running ? 'Continue sync' : 'Sync now'}</button>
+      </div>
     </div>
     <p id="ownSyncLog" class="text-xs text-surface-400 mt-3 font-mono"></p>
   </div>
@@ -57,6 +60,56 @@
       return fetch('/owners/sync-step', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify({ account: ACCOUNT }) })
         .then(function (r) { return r.json(); });
     }
+    // Import: plain CSV, or a multi-tab export where each tab starts with "## Sheet name: <name>"
+    var NL = String.fromCharCode(10), CR = String.fromCharCode(13), Q = String.fromCharCode(34);
+    function parseCsv(text) {
+      var rows = [], row = [], field = '', inQ = false, i = 0;
+      if (text.charCodeAt(0) === 0xFEFF) i = 1;
+      for (; i < text.length; i++) {
+        var c = text[i];
+        if (inQ) {
+          if (c === Q) { if (text[i + 1] === Q) { field += Q; i++; } else { inQ = false; } }
+          else { field += c; }
+        } else if (c === Q) { inQ = true; }
+        else if (c === ',') { row.push(field); field = ''; }
+        else if (c === NL) { row.push(field); rows.push(row); row = []; field = ''; }
+        else if (c !== CR) { field += c; }
+      }
+      if (field || row.length) { row.push(field); rows.push(row); }
+      return rows.filter(function (r) { return r.some(function (x) { return x.trim(); }); });
+    }
+    function toObjects(rows) {
+      if (!rows.length) return [];
+      var h = rows[0].map(function (x) { return x.trim(); });
+      return rows.slice(1).map(function (r) { var o = {}; h.forEach(function (k, j) { if (k) o[k] = r[j] || ''; }); return o; });
+    }
+    function sheetsOf(text) {
+      var marker = '## Sheet name:';
+      if (text.indexOf(marker) === -1) return [{ name: 'Sheet 1', rows: toObjects(parseCsv(text)) }];
+      return text.split(marker).filter(function (p) { return p.trim(); }).map(function (p) {
+        var nl = p.indexOf(NL);
+        return { name: p.slice(0, nl).trim(), rows: toObjects(parseCsv(p.slice(nl + 1))) };
+      });
+    }
+    document.getElementById('ownImportFile').addEventListener('change', function (ev) {
+      var f = ev.target.files[0];
+      if (!f) return;
+      var reader = new FileReader();
+      reader.onload = function () {
+        var sheets = sheetsOf(String(reader.result));
+        var n = sheets.reduce(function (a, s) { return a + s.rows.length; }, 0);
+        log.textContent = 'Importing ' + n + ' rows from ' + sheets.length + ' tab(s)...';
+        fetch('/owners/import', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify({ account: ACCOUNT, sheets: sheets }) })
+          .then(function (r) { return r.json(); })
+          .then(function (r) {
+            if (!r.ok) { log.textContent = 'Import failed: ' + (r.error || 'unknown error'); return; }
+            log.textContent = 'Imported ' + r.sales + ' sales as ' + r.people + ' customers: ' + r.created + ' new, ' + r.mergedIntoExisting + ' merged into existing, ' + r.updated + ' updated, ' + r.doNotContact + ' do not contact. Click Sync now to enrich and match them.';
+          })
+          .catch(function (e) { log.textContent = 'Import failed: ' + e.message; });
+      };
+      reader.readAsText(f);
+    });
+
     btn.addEventListener('click', function () {
       btn.disabled = true;
       btn.textContent = 'Syncing...';
@@ -177,7 +230,7 @@
               <div class="w-8 h-8 rounded-lg bg-surface-800 border border-white/10 text-surface-200 text-xs font-display font-bold flex items-center justify-center flex-shrink-0">${esc(v.initials)}</div>
               <div class="min-w-0">
                 <a href="/owners/person/${esc(v.id)}${acctQs ? '?' + esc(acctQs) : ''}" class="font-medium text-surface-100 hover:text-brand-300">${esc(v.name)}</a>
-                ${v.location ? `<div class="text-xs text-surface-500">${esc(v.location)}</div>` : ''}
+                <div class="text-xs text-surface-500">${esc(v.location)}${v.purchases > 1 ? (v.location ? ' &middot; ' : '') + v.purchases + ' purchases' : ''}${v.doNotContact ? ' <span class="text-red-400">&middot; Do not contact</span>' : ''}</div>
               </div>
             </div>
           </td>

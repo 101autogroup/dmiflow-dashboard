@@ -45,7 +45,7 @@
         ${!hasAudience ? '<p class="text-xs text-brand-300">No in-market audience chosen in settings, so only website visits are checked.</p>' : ''}
       </div>
       <div class="flex flex-wrap gap-2">
-        <label class="btn btn-secondary text-sm cursor-pointer">Import sold clients (CSV)<input type="file" id="ownImportFile" class="hidden"></label>
+        <label class="btn btn-secondary text-sm cursor-pointer">Import sold clients (CSV)<input type="file" id="ownImportFile" accept=".csv,.xlsx,.xls,.txt,text/csv" class="hidden"></label>
         <button type="button" id="ownSyncBtn" class="btn btn-primary text-sm">${sync.running ? 'Continue sync' : 'Sync now'}</button>
       </div>
     </div>
@@ -91,12 +91,42 @@
         return { name: p.slice(0, nl).trim(), rows: toObjects(parseCsv(p.slice(nl + 1))) };
       });
     }
+    // Excel: every tab becomes a sheet (SheetJS, loaded only when needed)
+    function loadXlsx(cb) {
+      if (window.XLSX) return cb();
+      var sc = document.createElement('script');
+      sc.src = 'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js';
+      sc.onload = cb;
+      sc.onerror = function () { log.textContent = 'Could not load the Excel reader. Save the file as CSV and try again.'; };
+      document.head.appendChild(sc);
+    }
+    function sheetsOfWorkbook(buf) {
+      var wb = window.XLSX.read(buf, { type: 'array' });
+      return wb.SheetNames.map(function (name) {
+        var rows = window.XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, raw: false, defval: '' })
+          .map(function (r) { return r.map(function (x) { return String(x == null ? '' : x); }); })
+          .filter(function (r) { return r.some(function (x) { return x.trim(); }); });
+        return { name: name, rows: toObjects(rows) };
+      });
+    }
     document.getElementById('ownImportFile').addEventListener('change', function (ev) {
       var f = ev.target.files[0];
       if (!f) return;
+      if (/[.]xlsx?$/i.test(f.name)) {
+        log.textContent = 'Reading Excel file...';
+        loadXlsx(function () {
+          var r = new FileReader();
+          r.onload = function () { send(sheetsOfWorkbook(new Uint8Array(r.result))); };
+          r.readAsArrayBuffer(f);
+        });
+        return;
+      }
       var reader = new FileReader();
-      reader.onload = function () {
-        var sheets = sheetsOf(String(reader.result));
+      reader.onload = function () { send(sheetsOf(String(reader.result))); };
+      reader.readAsText(f);
+    });
+    function send(sheets) {
+      {
         var n = sheets.reduce(function (a, s) { return a + s.rows.length; }, 0);
         log.textContent = 'Importing ' + n + ' rows from ' + sheets.length + ' tab(s)...';
         fetch('/owners/import', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify({ account: ACCOUNT, sheets: sheets }) })
@@ -106,9 +136,8 @@
             log.textContent = 'Imported ' + r.sales + ' sales as ' + r.people + ' customers: ' + r.created + ' new, ' + r.mergedIntoExisting + ' merged into existing, ' + r.updated + ' updated, ' + r.doNotContact + ' do not contact. Click Sync now to enrich and match them.';
           })
           .catch(function (e) { log.textContent = 'Import failed: ' + e.message; });
-      };
-      reader.readAsText(f);
-    });
+      }
+    }
 
     btn.addEventListener('click', function () {
       btn.disabled = true;

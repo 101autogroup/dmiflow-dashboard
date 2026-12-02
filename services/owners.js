@@ -36,7 +36,9 @@ function ownerKeys(o) {
     phones: [o.phone, ...(o.otherPhones || []), ...(en.phones || [])],
     firstName: o.firstName,
     lastName: o.lastName,
-    zips: [o.zip, en.zip]
+    zips: [o.zip, en.zip],
+    // household: anyone else at the sold client's home address
+    addresses: [{ street: o.address, zip: o.zip }, { street: en.address, zip: en.zip || o.zip }]
   })];
 }
 
@@ -196,9 +198,11 @@ async function nextEnrich(user) {
 // ---------------------------------------------------------------- matching
 
 async function keyIndex(user) {
-  const owners = await Owner.find({ accountId: user._id }).select('_id matchKeys soldAt').lean();
+  // Keys are rebuilt here so owners saved before a new key type existed still match
+  const owners = await Owner.find({ accountId: user._id })
+    .select('_id soldAt firstName lastName email phone address zip otherEmails otherPhones enriched').lean();
   const idx = new Map();
-  for (const o of owners) for (const k of o.matchKeys || []) {
+  for (const o of owners) for (const k of ownerKeys(o)) {
     if (!idx.has(k)) idx.set(k, []);
     idx.get(k).push(o);
   }
@@ -209,8 +213,8 @@ function lookup(idx, keys) {
   const hits = new Map(); // ownerId -> { owner, key }
   for (const k of keys) for (const o of idx.get(k) || []) {
     const id = String(o._id);
-    // prefer the strongest key type for display: email/hash/phone before name+zip
-    if (!hits.has(id) || hits.get(id).key.startsWith('n:')) hits.set(id, { owner: o, key: k });
+    // keep the strongest key type for display: email/hash, phone, name+zip, household
+    if (!hits.has(id) || mk.keyRank(k) < mk.keyRank(hits.get(id).key)) hits.set(id, { owner: o, key: k });
   }
   return [...hits.values()];
 }
@@ -270,13 +274,18 @@ async function audienceStep(user) {
   s.audienceRecords = r.total;
   const idx = await keyIndex(user);
   const seen = new Set((s.audienceSeen || []).map(String));
+  const how = { ...(s.audienceHow || {}) }; // ownerId -> strongest key seen
   for (const rec of r.records) {
-    for (const { owner } of lookup(idx, mk.keysFromRecord(rec))) {
+    for (const { owner, key } of lookup(idx, mk.keysFromRecord(rec))) {
       const graceEnd = owner.soldAt ? new Date(owner.soldAt).getTime() + IN_MARKET_GRACE_DAYS * DAY : 0;
-      if (Date.now() > graceEnd) seen.add(String(owner._id));
+      if (Date.now() <= graceEnd) continue;
+      const id = String(owner._id);
+      seen.add(id);
+      if (!how[id] || mk.keyRank(key) < mk.keyRank(how[id])) how[id] = key;
     }
   }
   s.audienceSeen = [...seen];
+  s.audienceHow = how;
   s.audiencePage = page;
   return !r.records.length || !r.totalPages || page >= r.totalPages;
 }
@@ -294,8 +303,9 @@ async function finalizeAudience(user) {
     const sigs = (o.signals || []).slice();
     const i = sigs.findIndex(x => x.type === 'in_market' && x.source === source);
     if (seen.has(id)) {
-      if (i >= 0) sigs[i] = { ...sigs[i], lastAt: now, active: true };
-      else { sigs.push({ type: 'in_market', source, firstAt: s.runStartedAt || now, lastAt: now, active: true, matchedOn: 'audience' }); newly++; }
+      const matchedOn = mk.describeKey((s.audienceHow || {})[id]) || 'audience';
+      if (i >= 0) sigs[i] = { ...sigs[i], lastAt: now, active: true, matchedOn };
+      else { sigs.push({ type: 'in_market', source, firstAt: s.runStartedAt || now, lastAt: now, active: true, matchedOn }); newly++; }
     } else if (i >= 0 && sigs[i].active) {
       sigs[i] = { ...sigs[i], active: false };
     } else continue;
@@ -340,6 +350,7 @@ async function runStep(user, deadline) {
     s.audienceTotalPages = 0;
     s.audienceRecords = 0;
     s.audienceSeen = [];
+    s.audienceHow = {};
     s.lastError = '';
     s.summary = '';
   }

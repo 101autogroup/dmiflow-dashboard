@@ -57,6 +57,8 @@ const userSchema = new mongoose.Schema({
     audienceTotalPages: { type: Number, default: 0 },
     audienceRecords: { type: Number, default: 0 },
     audienceSeen: { type: [mongoose.Schema.Types.ObjectId], default: [] },
+    // ownerId -> strongest match key seen this run (shown as "Matched on ...")
+    audienceHow: { type: mongoose.Schema.Types.Mixed, default: {} },
     lastError: { type: String, default: '' },
     summary: { type: String, default: '' }
   },

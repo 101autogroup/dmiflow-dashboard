@@ -77,7 +77,13 @@ const ownerSchema = new mongoose.Schema({
   reactivatedAt: { type: Date, index: true }, // first signal ever
   lastActiveAt: { type: Date, index: true },  // most recent signal
   inMarketNow: { type: Boolean, default: false },
-  onWebsite30d: { type: Boolean, default: false }
+  onWebsite30d: { type: Boolean, default: false },
+
+  // Pushed to the account's GHL as a re-active client (tag + note + opportunity), once
+  ghlPushedAt: { type: Date, index: true },
+  ghlOppId: String,
+  ghlPushError: String,
+  ghlPushTries: { type: Number, default: 0 }
 }, { timestamps: true, minimize: false });
 
 ownerSchema.index({ accountId: 1, externalId: 1 }, { unique: true });

@@ -44,7 +44,13 @@ const userSchema = new mongoose.Schema({
     ghlLocationId: { type: String, default: '', trim: true },
     pipelineName: { type: String, default: 'Sold Clients', trim: true },
     audienceId: { type: String, default: '', trim: true },
-    audienceName: { type: String, default: '', trim: true }
+    audienceName: { type: String, default: '', trim: true },
+    // Push newly re-active clients back into GHL
+    ghlPush: { type: Boolean, default: false },
+    reactivePipelineName: { type: String, default: 'Re-Active Clients', trim: true },
+    reactiveTag: { type: String, default: 'RE-ACTIVE CLIENT', trim: true },
+    // Daily email listing the clients pushed in that run (sent through GHL)
+    digestEmail: { type: String, default: '', trim: true }
   },
   // Progress of the resumable owners job (see services/owners.js)
   ownersSync: {
@@ -60,7 +66,12 @@ const userSchema = new mongoose.Schema({
     // ownerId -> strongest match key seen this run (shown as "Matched on ...")
     audienceHow: { type: mongoose.Schema.Types.Mixed, default: {} },
     lastError: { type: String, default: '' },
-    summary: { type: String, default: '' }
+    summary: { type: String, default: '' },
+    // GHL push target for this run, and what was pushed
+    pushPipelineId: { type: String, default: '' },
+    pushStageId: { type: String, default: '' },
+    pushed: { type: Number, default: 0 },
+    pushFailed: { type: Number, default: 0 }
   },
   createdAt: {
     type: Date,

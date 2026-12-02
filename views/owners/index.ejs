@@ -4,7 +4,7 @@
   <!-- Header -->
   <div class="flex flex-wrap items-end justify-between gap-4">
     <div>
-      <p class="eyebrow">Owners in Market</p>
+      <p class="eyebrow">Re-Active Sold Clients</p>
       <h1 class="page-title mt-2">Past customers shopping again</h1>
       <p class="text-surface-400 text-sm mt-1">Your sold clients, watched daily on your website and in in-market shopper data${!notSetUp ? '<span class="text-surface-200"> &middot; ' + esc(accountName) + '</span>' : ''}</p>
     </div>
@@ -18,9 +18,11 @@
     </div>` : ''}
   </div>
 
+  <div class="rounded-xl border border-surface-800 bg-surface-900/50 px-4 py-3 text-sm leading-relaxed text-surface-300"><span class="font-semibold text-surface-100">What this page does: </span>Your past customers who look like they are shopping for their next vehicle. Every day we check your sold clients against two signals: visits to your website (picked up by your visitor pixel) and in-market shopper data showing they are actively researching cars. Anyone at the same home address counts too, so a spouse who starts shopping shows up here as well. Contact details are refreshed automatically. Reach out to anyone marked Shopping now or On your website before another dealer gets to them, using only channels they have agreed to.</div>
+
   ${notSetUp ? `
   <div class="card text-center py-14">
-    <h2 class="text-lg font-semibold text-surface-100">Owners in Market isn't set up yet</h2>
+    <h2 class="text-lg font-semibold text-surface-100">Re-Active Sold Clients isn't set up yet</h2>
     <p class="text-surface-400 text-sm mt-1">${isAdmin ? 'Turn it on for an account in <a href="/owners/settings" class="text-brand-400 hover:underline">Owners settings</a>.' : 'Contact DMI Flow to start watching your sold clients for their next purchase.'}</p>
   </div>
   ` : `

@@ -4,7 +4,7 @@
   <!-- Header -->
   <div class="flex flex-wrap items-end justify-between gap-4">
     <div>
-      <p class="eyebrow">Owners in Market</p>
+      <p class="eyebrow">Active Sold Clients</p>
       <h1 class="page-title mt-2">Past customers shopping again</h1>
       <p class="text-surface-400 text-sm mt-1">Your sold clients, watched daily on your website and in in-market shopper data${!notSetUp ? '<span class="text-surface-200"> &middot; ' + esc(accountName) + '</span>' : ''}</p>
     </div>
@@ -20,7 +20,7 @@
 
   ${notSetUp ? `
   <div class="card text-center py-14">
-    <h2 class="text-lg font-semibold text-surface-100">Owners in Market isn't set up yet</h2>
+    <h2 class="text-lg font-semibold text-surface-100">Active Sold Clients isn't set up yet</h2>
     <p class="text-surface-400 text-sm mt-1">${isAdmin ? 'Turn it on for an account in <a href="/owners/settings" class="text-brand-400 hover:underline">Owners settings</a>.' : 'Contact DMI Flow to start watching your sold clients for their next purchase.'}</p>
   </div>
   ` : `

@@ -2,12 +2,12 @@
 <div class="space-y-6 max-w-3xl">
   <a href="/owners${selected ? '?account=' + esc(selected.id) : ''}" class="inline-flex items-center gap-2 text-surface-400 hover:text-surface-200 transition-colors">
     <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"/></svg>
-    Back to Active Sold Clients
+    Back to Re-Active Sold Clients
   </a>
 
   <div>
     <p class="eyebrow">Admin</p>
-    <h1 class="page-title mt-2">Active Sold Clients settings</h1>
+    <h1 class="page-title mt-2">Re-Active Sold Clients settings</h1>
   </div>
 
   ${saved ? '<div class="p-3 bg-emerald-500/10 border border-emerald-500/20 rounded-xl text-sm text-emerald-300">Saved. Go back and click Sync now to load sold clients.</div>' : ''}
@@ -32,7 +32,7 @@
     <input type="hidden" name="account" value="${esc(selected.id)}">
     <label class="flex items-center gap-3 text-sm text-surface-200">
       <input type="checkbox" name="enabled" ${selected.enabled ? 'checked' : ''} class="w-4 h-4">
-      Active Sold Clients is on for ${esc(selected.name)}
+      Re-Active Sold Clients is on for ${esc(selected.name)}
     </label>
     <div>
       <label class="label">GHL location (sub-account) ID</label>

@@ -261,7 +261,11 @@ router.post('/settings', requireAdmin, async (req, res) => {
       ghlLocationId: String(req.body.ghlLocationId || '').trim(),
       pipelineName: String(req.body.pipelineName || 'Sold Clients').trim(),
       audienceId: String(req.body.audienceId || '').trim(),
-      audienceName: String(req.body.audienceName || '').trim()
+      audienceName: String(req.body.audienceName || '').trim(),
+      ghlPush: req.body.ghlPush === 'on',
+      reactivePipelineName: String(req.body.reactivePipelineName || 'Re-Active Clients').trim(),
+      reactiveTag: String(req.body.reactiveTag || 'RE-ACTIVE CLIENT').trim(),
+      digestEmail: String(req.body.digestEmail || '').trim().toLowerCase()
     };
     // a different audience means old in-market progress no longer applies
     if (u.ownersSync && u.ownersSync.phase === 'audience') u.ownersSync.phase = 'finish';

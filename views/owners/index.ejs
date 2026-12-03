@@ -149,6 +149,7 @@
           var p = r.progress || {};
           log.textContent = 'Step: ' + (r.phase || '') + ' | sold clients: ' + (p.total || 0) +
             ' | contacts left: ' + (p.contactsLeft || 0) + ' | enrichment left: ' + (p.enrichLeft || 0) +
+            (p.pushLeft ? ' | to push to GHL: ' + p.pushLeft : '') +
             (r.audience ? ' | audience page ' + r.audience : '') + (r.error ? ' | ERROR: ' + r.error : '');
           if (r.done) { btn.textContent = r.error ? 'Stopped' : 'Done'; setTimeout(function () { location.reload(); }, 1200); }
           else loop();

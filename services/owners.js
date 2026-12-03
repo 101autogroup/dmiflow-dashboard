@@ -13,6 +13,9 @@
  *   website   match owners against the account's pixel visitors
  *   audience  page through the in-market audience snapshot and match owners
  *   finish    roll up signals into reactivatedAt / lastActiveAt / flags
+ *   push      (if on) each newly re-active client into GHL, once: tag, note,
+ *             opportunity in the "Re-Active Clients" pipeline
+ *   digest    (if a digest email is set) one email listing this run's pushes
  */
 const Owner = require('../models/Owner');
 const PixelVisitor = require('../models/PixelVisitor');
@@ -27,6 +30,8 @@ const WEBSITE_GRACE_DAYS = 14;
 const IN_MARKET_GRACE_DAYS = 60;
 const ENRICH_REFRESH_DAYS = 90;
 const CONTACT_REFRESH_DAYS = 7;
+const MAX_PUSH_TRIES = 3;
+const APP_URL = process.env.APP_URL || 'https://my.dmiflow.com';
 
 function ownerKeys(o) {
   const en = o.enriched || {};
@@ -332,6 +337,142 @@ async function rollup(user) {
   }
 }
 
+
+// ---------------------------------------------------------------- push to GHL
+
+function canPush(user) {
+  const c = user.owners || {};
+  return !!(c.ghlPush && c.ghlLocationId && ghl.configured());
+}
+
+function fmtDay(d) {
+  return d ? new Date(d).toLocaleDateString('en-US', { timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric', year: 'numeric' }) : '';
+}
+
+function fullName(o) { return [o.firstName, o.lastName].filter(Boolean).join(' ') || 'Unknown'; }
+
+/** Short label for the client's signals, strongest first. */
+function signalLabel(o) {
+  const sigs = o.signals || [];
+  const site = sigs.some(x => x.type === 'website' && x.lastAt && Date.now() - new Date(x.lastAt) < 30 * DAY);
+  const market = sigs.some(x => x.type === 'in_market' && x.active);
+  if (site && market) return 'Shopping now + on your website';
+  if (market) return 'Shopping now (in-market data)';
+  if (site) return 'On your website';
+  return 'Was active';
+}
+
+function noteBody(o) {
+  const sigs = (o.signals || []).slice().sort((a, b) => new Date(b.lastAt || b.firstAt) - new Date(a.lastAt || a.firstAt));
+  const lines = [`RE-ACTIVE CLIENT - ${signalLabel(o)}, first signal ${fmtDay(o.reactivatedAt)}`];
+  const bought = [o.deal || 'vehicle', o.soldAt ? 'sold ' + fmtDay(o.soldAt) : '', o.salesperson ? 'salesperson ' + o.salesperson : '', o.dealership || '']
+    .filter(Boolean).join(' · ');
+  lines.push('Bought: ' + bought);
+  for (const x of sigs.slice(0, 3)) {
+    if (x.type === 'website') {
+      lines.push(`Website: ${x.visits || 1} visit(s), last ${fmtDay(x.lastAt)}${x.lastPage ? ' - ' + x.lastPage : ''}${x.matchedOn ? ' (matched on ' + x.matchedOn + ')' : ''}`);
+    } else {
+      lines.push(`In-market shopper data: first seen ${fmtDay(x.firstAt)}${x.active ? ', still in market' : ''}${x.matchedOn ? ' (matched on ' + x.matchedOn + ')' : ''}`);
+    }
+  }
+  if (o.doNotContact) lines.push('NOTE: marked DO NOT CONTACT in the sold-client list.');
+  lines.push(`Details: ${APP_URL}/owners/person/${o._id}`);
+  lines.push('Contact only through channels this customer agreed to.');
+  return lines.join('\n');
+}
+
+async function resolvePushTarget(user) {
+  const s = user.ownersSync, c = user.owners;
+  const name = c.reactivePipelineName || 'Re-Active Clients';
+  const pipe = await ghl.findPipeline(c.ghlLocationId, name);
+  if (!pipe) throw new Error(`Pipeline "${name}" not found in GHL - create it in Opportunities > Pipelines`);
+  const stage = (pipe.stages || []).slice().sort((a, b) => (a.position || 0) - (b.position || 0))[0];
+  if (!stage) throw new Error(`Pipeline "${name}" has no stages`);
+  s.pushPipelineId = pipe.id;
+  s.pushStageId = stage.id;
+}
+
+function isAuthError(e) { return / (401|403):/.test(String(e && e.message)); }
+
+/** Push the next re-active client that has not been pushed yet. Returns false when none are left. */
+async function nextPush(user) {
+  const s = user.ownersSync, c = user.owners;
+  const o = await Owner.findOne({
+    accountId: user._id, reactivatedAt: { $ne: null }, ghlPushedAt: null, ghlPushTries: { $lt: MAX_PUSH_TRIES }
+  }).sort({ reactivatedAt: 1 }).lean();
+  if (!o) return false;
+  try {
+    let contactId = o.contactId;
+    if (!contactId) {
+      // spreadsheet import: find or create the contact in GHL
+      const en = o.enriched || {};
+      const email = o.email || (en.emails || [])[0] || '';
+      const phone = o.phone || (en.phones || [])[0] || '';
+      if (!email && !phone) {
+        await Owner.updateOne({ _id: o._id }, { $set: { ghlPushError: 'No email or phone to create a GHL contact' }, $inc: { ghlPushTries: MAX_PUSH_TRIES } });
+        s.pushFailed++;
+        return true;
+      }
+      const contact = await ghl.upsertContact(c.ghlLocationId, {
+        firstName: o.firstName || '', lastName: o.lastName || '',
+        email: email || undefined, phone: phone || undefined,
+        source: 'DMI Flow Re-Active Sold Clients'
+      });
+      if (!contact || !contact.id) throw new Error('GHL did not return a contact id');
+      contactId = contact.id;
+      await Owner.updateOne({ _id: o._id }, { $set: { contactId } });
+    }
+    await ghl.addTags(contactId, [c.reactiveTag || 'RE-ACTIVE CLIENT']);
+    await ghl.addNote(contactId, noteBody(o));
+    const opp = await ghl.upsertOpportunity({
+      locationId: c.ghlLocationId, pipelineId: s.pushPipelineId, pipelineStageId: s.pushStageId,
+      contactId, status: 'open', name: `RE-ACTIVE: ${fullName(o)}${o.deal ? ' - ' + o.deal : ''}`
+    });
+    await Owner.updateOne({ _id: o._id }, { $set: { ghlPushedAt: new Date(), ghlOppId: (opp && opp.id) || '', ghlPushError: '' } });
+    s.pushed++;
+  } catch (e) {
+    // a missing scope or bad token affects every client: stop this phase, don't burn tries
+    if (isAuthError(e)) throw new Error('GHL refused the push (check the token has contacts.write + opportunities.write): ' + e.message.slice(0, 150));
+    console.error('GHL push failed:', String(o._id), e.message);
+    await Owner.updateOne({ _id: o._id }, { $set: { ghlPushError: e.message.slice(0, 200) }, $inc: { ghlPushTries: 1 } });
+    s.pushFailed++;
+  }
+  return true;
+}
+
+function digestHtml(user, list) {
+  const esc = v => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const rows = list.map(o => `<tr>
+    <td style="padding:6px 10px;border-bottom:1px solid #eee"><b>${esc(fullName(o))}</b><br><span style="color:#666">${esc(o.email || '')} ${esc(o.phone || '')}</span></td>
+    <td style="padding:6px 10px;border-bottom:1px solid #eee">${esc(signalLabel(o))}</td>
+    <td style="padding:6px 10px;border-bottom:1px solid #eee">${esc(o.deal || '')}<br><span style="color:#666">sold ${esc(fmtDay(o.soldAt))}</span></td>
+    <td style="padding:6px 10px;border-bottom:1px solid #eee"><a href="${APP_URL}/owners/person/${o._id}">View</a>${o.doNotContact ? '<br><b style="color:#b00">Do not contact</b>' : ''}</td>
+  </tr>`).join('');
+  return `<div style="font-family:Arial,sans-serif;font-size:14px;color:#222">
+  <p><b>${list.length} past customer${list.length === 1 ? ' is' : 's are'} shopping again</b> (Re-Active Sold Clients, ${esc(fmtDay(new Date()))}).</p>
+  <p>Each one is tagged <b>${esc(user.owners.reactiveTag || 'RE-ACTIVE CLIENT')}</b> in GHL with a note and an opportunity in the "${esc(user.owners.reactivePipelineName || 'Re-Active Clients')}" pipeline.</p>
+  <table style="border-collapse:collapse;width:100%">${rows}</table>
+  <p style="color:#666;font-size:12px">Reach out only through channels each customer agreed to. Full list: <a href="${APP_URL}/owners">${APP_URL}/owners</a></p>
+</div>`;
+}
+
+async function sendDigest(user) {
+  const s = user.ownersSync, c = user.owners;
+  const pushedNote = `${s.pushed} re-active client${s.pushed === 1 ? '' : 's'} pushed to GHL` + (s.pushFailed ? ` (${s.pushFailed} failed)` : '');
+  if (!c.digestEmail || !s.pushed) return pushedNote;
+  try {
+    const list = await Owner.find({ accountId: user._id, ghlPushedAt: { $gte: s.runStartedAt } }).sort({ lastActiveAt: -1 }).limit(200).lean();
+    if (!list.length) return pushedNote;
+    const rcpt = await ghl.upsertContact(c.ghlLocationId, { email: c.digestEmail, tags: ['dmi-flow-digest'] });
+    if (!rcpt || !rcpt.id) throw new Error('no contact id for digest recipient');
+    await ghl.sendEmail(rcpt.id, `${list.length} past customer${list.length === 1 ? '' : 's'} shopping again - RE-ACTIVE CLIENTS`, digestHtml(user, list));
+    return pushedNote + ` · digest emailed to ${c.digestEmail}`;
+  } catch (e) {
+    console.error('Digest email failed:', e.message);
+    return pushedNote + ` · digest email failed: ${e.message.slice(0, 120)}` + (isAuthError(e) ? ' (token needs conversations/message.write)' : '');
+  }
+}
+
 // ---------------------------------------------------------------- driver
 
 /**
@@ -353,6 +494,10 @@ async function runStep(user, deadline) {
     s.audienceHow = {};
     s.lastError = '';
     s.summary = '';
+    s.pushPipelineId = '';
+    s.pushStageId = '';
+    s.pushed = 0;
+    s.pushFailed = 0;
   }
 
   try {
@@ -376,6 +521,15 @@ async function runStep(user, deadline) {
         if (finished) { notes.push(await finalizeAudience(user)); s.phase = 'finish'; }
       } else if (s.phase === 'finish') {
         await rollup(user);
+        s.phase = canPush(user) ? 'push' : 'done';
+      } else if (s.phase === 'push') {
+        if (!s.pushPipelineId) await resolvePushTarget(user);
+        if (!(await nextPush(user))) s.phase = 'digest';
+        else continue; // no save per client
+      } else if (s.phase === 'digest') {
+        notes.push(await sendDigest(user));
+        s.phase = 'done';
+      } else if (s.phase === 'done') {
         s.phase = 'idle';
         s.lastCompletedAt = new Date();
         s.summary = [s.summary, ...notes].filter(Boolean).join(' · ');
@@ -393,20 +547,27 @@ async function runStep(user, deadline) {
   } catch (e) {
     console.error('Owners run error:', e.message);
     s.lastError = e.message.slice(0, 300);
-    // an import failure ends the run; later phases retry on the next call
+    // an import failure ends the run; later phases retry on the next call.
+    // A GHL push failure (missing pipeline, missing scope) still lets the run complete.
     if (s.phase === 'import') s.phase = 'idle';
+    else if (s.phase === 'push' || s.phase === 'digest') {
+      s.phase = 'idle';
+      s.lastCompletedAt = new Date();
+      s.summary = [s.summary, ...notes, `${s.pushed} pushed to GHL before it stopped`].filter(Boolean).join(' · ');
+    }
     await save();
     return { phase: s.phase, done: true, error: s.lastError, message: s.summary };
   }
 }
 
 async function progress(user) {
-  const [total, contactsLeft, enrichLeft] = await Promise.all([
+  const [total, contactsLeft, enrichLeft, pushLeft] = await Promise.all([
     Owner.countDocuments({ accountId: user._id }),
     Owner.countDocuments({ accountId: user._id, contactId: { $nin: [null, ''] }, contactFetchedAt: null }),
-    Owner.countDocuments({ accountId: user._id, enrichStatus: 'pending' })
+    Owner.countDocuments({ accountId: user._id, enrichStatus: 'pending' }),
+    canPush(user) ? Owner.countDocuments({ accountId: user._id, reactivatedAt: { $ne: null }, ghlPushedAt: null, ghlPushTries: { $lt: MAX_PUSH_TRIES } }) : 0
   ]);
-  return { total, contactsLeft, enrichLeft };
+  return { total, contactsLeft, enrichLeft, pushLeft };
 }
 
 module.exports = { runStep, progress, ownerKeys, lookup, visitorKeys, WEBSITE_GRACE_DAYS, IN_MARKET_GRACE_DAYS };

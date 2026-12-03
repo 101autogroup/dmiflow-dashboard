@@ -14,7 +14,7 @@
 
   <div class="card space-y-2 text-sm">
     <p class="stat-label">Server keys (set in Vercel &rarr; Settings &rarr; Environment Variables)</p>
-    <p class="${env.ghl ? 'text-emerald-400' : 'text-red-400'}">${env.ghl ? '&check;' : '&times;'} GHL_API_TOKEN ${env.ghl ? 'set' : 'missing: GHL Private Integration token (opportunities + contacts read)'}</p>
+    <p class="${env.ghl ? 'text-emerald-400' : 'text-red-400'}">${env.ghl ? '&check;' : '&times;'} GHL_API_TOKEN ${env.ghl ? 'set' : 'missing: GHL Private Integration token'} &middot; scopes: opportunities + contacts read, plus contacts.write + opportunities.write to push re-active clients</p>
     <p class="${env.al ? 'text-emerald-400' : 'text-red-400'}">${env.al ? '&check;' : '&times;'} AUDIENCELAB_API_KEY ${env.al ? 'set' : 'missing: AudienceLab &rarr; API Keys &rarr; Create'}</p>
     <p class="${env.cron ? 'text-emerald-400' : 'text-brand-300'}">${env.cron ? '&check;' : '!'} CRON_SECRET ${env.cron ? 'set (daily automatic sync on)' : 'missing: any long random string; without it the daily automatic sync is off'}</p>
   </div>
@@ -56,6 +56,30 @@
       <p class="text-xs text-surface-500 mt-1">Pick an audience that refreshes automatically, so "shopping now" stays current.</p>
     </div>
     <p class="text-xs text-surface-500">Website visits come from this account's assigned pixel ${selected.pixel ? '(<span class="font-mono">' + esc(selected.pixel) + '</span>)' : '<span class="text-brand-300">(none assigned &mdash; set it on the Users page)</span>'}.</p>
+    <div class="border-t border-surface-800 pt-4 space-y-4">
+      <p class="stat-label">Push re-active clients to GHL</p>
+      <label class="flex items-center gap-3 text-sm text-surface-200">
+        <input type="checkbox" name="ghlPush" ${selected.ghlPush ? 'checked' : ''} class="w-4 h-4">
+        When a sold client first shows a buying signal, tag them, add a note and open an opportunity in GHL (once per client)
+      </label>
+      <div class="grid sm:grid-cols-2 gap-4">
+        <div>
+          <label class="label">Pipeline for re-active clients</label>
+          <input type="text" name="reactivePipelineName" value="${esc(selected.reactivePipelineName || 'Re-Active Clients')}" class="input">
+          <p class="text-xs text-surface-500 mt-1">Must already exist in GHL. New opportunities go in its first stage.</p>
+        </div>
+        <div>
+          <label class="label">Tag</label>
+          <input type="text" name="reactiveTag" value="${esc(selected.reactiveTag || 'RE-ACTIVE CLIENT')}" class="input">
+          <p class="text-xs text-surface-500 mt-1">Use this tag as the trigger for the GHL workflow.</p>
+        </div>
+      </div>
+      <div>
+        <label class="label">Daily digest email (optional)</label>
+        <input type="email" name="digestEmail" value="${esc(selected.digestEmail || '')}" class="input" placeholder="sales@yourdealer.com">
+        <p class="text-xs text-surface-500 mt-1">After each sync, one email listing the clients pushed that day, sent through GHL. Needs the conversations/message.write scope on the token.</p>
+      </div>
+    </div>
     <button type="submit" class="btn btn-primary">Save</button>
   </form>` : ''}
 </div>

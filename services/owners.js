@@ -522,7 +522,7 @@ function digestHtml(user, list) {
     <td style="padding:6px 10px;border-bottom:1px solid #eee"><a href="${APP_URL}/owners/person/${o._id}">View</a>${o.doNotContact ? '<br><b style="color:#b00">Do not contact</b>' : ''}</td>
   </tr>`).join('');
   return `<div style="font-family:Arial,sans-serif;font-size:14px;color:#222">
-  <p><b>${list.length} past customer${list.length === 1 ? ' is' : 's are'} shopping again</b> (Re-Active Sold Clients, ${esc(fmtDay(new Date()))}).</p>
+  <p><b>${list.length} past customer${list.length === 1 ? ' is' : 's are'} shopping again</b> (Buyer Radar, ${esc(fmtDay(new Date()))}).</p>
   <p>Each one is tagged <b>${esc(user.owners.reactiveTag || 'RE-ACTIVE CLIENT')}</b> in GHL with a note and an opportunity in the "${esc(user.owners.reactivePipelineName || 'Re-Active Clients')}" pipeline.</p>
   <table style="border-collapse:collapse;width:100%">${rows}</table>
   <p style="color:#666;font-size:12px">Reach out only through channels each customer agreed to. Full list: <a href="${APP_URL}/owners">${APP_URL}/owners</a></p>
@@ -538,7 +538,7 @@ async function sendDigest(user) {
     if (!list.length) return pushedNote;
     const rcpt = await ghl.upsertContact(c.ghlLocationId, { email: c.digestEmail, tags: ['dmi-flow-digest'] });
     if (!rcpt || !rcpt.id) throw new Error('no contact id for digest recipient');
-    await ghl.sendEmail(rcpt.id, `${list.length} past customer${list.length === 1 ? '' : 's'} shopping again - RE-ACTIVE CLIENTS`, digestHtml(user, list));
+    await ghl.sendEmail(rcpt.id, `${list.length} past customer${list.length === 1 ? '' : 's'} shopping again - Buyer Radar`, digestHtml(user, list));
     return pushedNote + ` · digest emailed to ${c.digestEmail}`;
   } catch (e) {
     console.error('Digest email failed:', e.message);

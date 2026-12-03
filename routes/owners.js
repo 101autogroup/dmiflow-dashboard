@@ -46,7 +46,7 @@ function ago(d) {
 
 /**
  * Which account's owners this request sees. Clients: their own. Admins: any
- * account with Re-Active Sold Clients enabled, via ?account=.
+ * account with Buyer Radar enabled, via ?account=.
  */
 async function resolveAccount(req) {
   const me = await User.findById(req.session.user.id);
@@ -128,7 +128,7 @@ router.get('/', requireAuth, async (req, res) => {
     const isAdmin = me && me.role === 'admin';
     const filters = { search: req.query.search || '', show: ['market', 'site', 'active', 'quiet'].includes(req.query.show) ? req.query.show : '' };
     if (!account) {
-      return res.render('owners/index', { title: 'Re-Active Sold Clients', esc, notSetUp: true, isAdmin, accounts: [], filters });
+      return res.render('owners/index', { title: 'Buyer Radar', esc, notSetUp: true, isAdmin, accounts: [], filters });
     }
     const page = Math.max(1, parseInt(req.query.page) || 1);
     const base = { accountId: account._id };
@@ -152,7 +152,7 @@ router.get('/', requireAuth, async (req, res) => {
     if (isAdmin) qs.set('account', String(account._id));
 
     res.render('owners/index', {
-      title: 'Re-Active Sold Clients', esc, notSetUp: false, isAdmin,
+      title: 'Buyer Radar', esc, notSetUp: false, isAdmin,
       accounts: accounts.map(a => ({ id: String(a._id), name: a.name, label: a.pixelLabel || '' })),
       accountId: String(account._id),
       accountName: account.name,
@@ -167,7 +167,7 @@ router.get('/', requireAuth, async (req, res) => {
     });
   } catch (err) {
     console.error('Owners page error:', err);
-    res.status(500).render('error', { title: 'Error', message: 'Failed to load Re-Active Sold Clients.' });
+    res.status(500).render('error', { title: 'Error', message: 'Failed to load Buyer Radar.' });
   }
 });
 
@@ -221,7 +221,7 @@ router.get('/export.csv', requireAuth, async (req, res) => {
         o.salesperson, o.dealership, (o.purchases || []).length || 1, o.doNotContact ? 'YES' : '', o.notes, o.source === 'import' ? 'Spreadsheet' : 'GHL'].map(q).join(','));
     }
     res.set('Content-Type', 'text/csv');
-    res.set('Content-Disposition', `attachment; filename="reactive-sold-clients-${new Date().toISOString().slice(0, 10)}.csv"`);
+    res.set('Content-Disposition', `attachment; filename="buyer-radar-${new Date().toISOString().slice(0, 10)}.csv"`);
     res.send(lines.join('\n'));
   } catch (err) {
     console.error('Owners export error:', err);
@@ -240,7 +240,7 @@ router.get('/settings', requireAdmin, async (req, res) => {
       try { audiences = await al.listAudiences(); } catch (e) { audienceError = e.message; }
     }
     res.render('owners/settings', {
-      title: 'Re-Active Sold Clients settings', esc, users: users.map(u => ({ id: String(u._id), name: u.name, email: u.email, pixel: u.assignedPixelId || '', label: u.pixelLabel || '' })),
+      title: 'Buyer Radar settings', esc, users: users.map(u => ({ id: String(u._id), name: u.name, email: u.email, pixel: u.assignedPixelId || '', label: u.pixelLabel || '' })),
       selected: selected ? { id: String(selected._id), name: selected.name, pixel: selected.assignedPixelId || '', ...(selected.owners || {}) } : null,
       audiences, audienceError,
       env: { ghl: ghl.configured(), al: al.configured(), cron: !!process.env.CRON_SECRET },
@@ -287,7 +287,7 @@ router.post('/settings', requireAdmin, async (req, res) => {
 router.post('/import', requireAdmin, express.json({ limit: '8mb' }), async (req, res) => {
   try {
     const u = await User.findById(req.body.account);
-    if (!u || !u.owners || !u.owners.enabled) return res.status(400).json({ ok: false, error: 'Re-Active Sold Clients is not enabled for this account' });
+    if (!u || !u.owners || !u.owners.enabled) return res.status(400).json({ ok: false, error: 'Buyer Radar is not enabled for this account' });
     const sheets = Array.isArray(req.body.sheets) ? req.body.sheets : [];
     if (!sheets.length) return res.status(400).json({ ok: false, error: 'No rows found in the file' });
     const result = await ownerImport.importSheets(u, sheets);
@@ -303,7 +303,7 @@ router.post('/import', requireAdmin, express.json({ limit: '8mb' }), async (req,
 router.post('/sync-step', requireAdmin, express.json(), async (req, res) => {
   try {
     const u = await User.findById(req.body.account);
-    if (!u || !u.owners || !u.owners.enabled) return res.status(400).json({ ok: false, error: 'Re-Active Sold Clients is not enabled for this account' });
+    if (!u || !u.owners || !u.owners.enabled) return res.status(400).json({ ok: false, error: 'Buyer Radar is not enabled for this account' });
     const result = await owners.runStep(u, Date.now() + 20000);
     const prog = await owners.progress(u);
     res.json({ ok: !result.error, ...result, progress: prog, audience: syncInfo(u).audienceProgress });

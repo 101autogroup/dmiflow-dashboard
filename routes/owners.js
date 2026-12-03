@@ -264,6 +264,8 @@ router.post('/settings', requireAdmin, async (req, res) => {
       enabled: req.body.enabled === 'on',
       ghlLocationId: String(req.body.ghlLocationId || '').trim(),
       pipelineName: String(req.body.pipelineName || 'Sold Clients').trim(),
+      soldStagePipeline: String(req.body.soldStagePipeline || '').trim(),
+      soldStageName: String(req.body.soldStageName || '').trim(),
       audienceId: String(req.body.audienceId || '').trim(),
       audienceName: String(req.body.audienceName || '').trim(),
       ghlPush: pushOn,

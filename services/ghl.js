@@ -45,8 +45,8 @@ async function findPipeline(locationId, name) {
   return pipes.find(p => String(p.name || '').trim().toLowerCase() === want) || null;
 }
 
-/** All opportunities in a pipeline, any status. */
-async function listOpportunities(locationId, pipelineId) {
+/** All opportunities in a pipeline (optionally one stage), any status. */
+async function listOpportunities(locationId, pipelineId, stageId) {
   const all = [];
   let page = 1;
   let startAfter, startAfterId;
@@ -54,6 +54,7 @@ async function listOpportunities(locationId, pipelineId) {
     const r = await ghl('/opportunities/search', {
       location_id: locationId,
       pipeline_id: pipelineId,
+      pipeline_stage_id: stageId,
       status: 'all',
       limit: 100,
       page: startAfterId ? undefined : page,
@@ -69,7 +70,7 @@ async function listOpportunities(locationId, pipelineId) {
   }
   // de-dupe in case pagination overlaps
   const seen = new Set();
-  return all.filter(o => o && o.id && !seen.has(o.id) && seen.add(o.id));
+  return all.filter(o => o && o.id && !seen.has(o.id) && seen.add(o.id) && (!stageId || o.pipelineStageId === stageId));
 }
 
 async function getContact(contactId) {

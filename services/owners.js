@@ -441,8 +441,9 @@ async function resolvePushTarget(user) {
 
 /**
  * Which re-active clients may still be pushed: first signal within the last
- * PUSH_WINDOW_DAYS and after the push was switched on for the account (so the
- * backlog that existed then is never pushed), not pushed yet, tries left.
+ * PUSH_WINDOW_DAYS, after the push was switched on for the account (so the
+ * backlog that existed then is never pushed) and after the client was added to
+ * the list (so newly imported sales start as baseline), not pushed yet, tries left.
  */
 function pushQuery(user) {
   const since = Math.max(Date.now() - PUSH_WINDOW_DAYS * DAY, new Date(user.owners.pushSince || Date.now()).getTime());
@@ -450,7 +451,9 @@ function pushQuery(user) {
     accountId: user._id,
     reactivatedAt: { $gte: new Date(since) },
     ghlPushedAt: null,
-    ghlPushTries: { $not: { $gte: MAX_PUSH_TRIES } }
+    ghlPushTries: { $not: { $gte: MAX_PUSH_TRIES } },
+    // a newly imported sale that was already in market/on the site when added is not "new"
+    $expr: { $lt: ['$createdAt', '$reactivatedAt'] }
   };
 }
 

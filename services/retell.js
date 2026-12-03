@@ -188,19 +188,20 @@ async function listCalls(options = {}) {
   try {
     const filterCriteria = {};
 
+    // v3 list-calls filter format: agents go in `agent` as [{ agent_id }],
+    // timestamps use { type, op, value } (number ge/le, or range bt [lo, hi]).
     if (options.agentIds && options.agentIds.length > 0) {
-      filterCriteria.agent_id = options.agentIds;
+      filterCriteria.agent = options.agentIds.map(id => ({ agent_id: id }));
     }
 
-    const startTimestamp = {};
-    if (options.afterTimestamp) {
-      startTimestamp.lower_threshold = Math.round(options.afterTimestamp);
-    }
-    if (options.beforeTimestamp) {
-      startTimestamp.upper_threshold = Math.round(options.beforeTimestamp);
-    }
-    if (Object.keys(startTimestamp).length > 0) {
-      filterCriteria.start_timestamp = startTimestamp;
+    const lo = options.afterTimestamp ? Math.round(options.afterTimestamp) : null;
+    const hi = options.beforeTimestamp ? Math.round(options.beforeTimestamp) : null;
+    if (lo && hi) {
+      filterCriteria.start_timestamp = { type: 'range', op: 'bt', value: [lo, hi] };
+    } else if (lo) {
+      filterCriteria.start_timestamp = { type: 'number', op: 'ge', value: lo };
+    } else if (hi) {
+      filterCriteria.start_timestamp = { type: 'number', op: 'le', value: hi };
     }
 
     const cacheKey = 'calls:' + JSON.stringify(filterCriteria);

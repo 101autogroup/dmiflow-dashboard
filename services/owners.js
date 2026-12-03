@@ -398,7 +398,7 @@ function isAuthError(e) { return / (401|403):/.test(String(e && e.message)); }
 async function nextPush(user) {
   const s = user.ownersSync, c = user.owners;
   const o = await Owner.findOne({
-    accountId: user._id, reactivatedAt: { $ne: null }, ghlPushedAt: null, ghlPushTries: { $lt: MAX_PUSH_TRIES }
+    accountId: user._id, reactivatedAt: { $ne: null }, ghlPushedAt: null, ghlPushTries: { $not: { $gte: MAX_PUSH_TRIES } }
   }).sort({ reactivatedAt: 1 }).lean();
   if (!o) return false;
   try {
@@ -565,7 +565,7 @@ async function progress(user) {
     Owner.countDocuments({ accountId: user._id }),
     Owner.countDocuments({ accountId: user._id, contactId: { $nin: [null, ''] }, contactFetchedAt: null }),
     Owner.countDocuments({ accountId: user._id, enrichStatus: 'pending' }),
-    canPush(user) ? Owner.countDocuments({ accountId: user._id, reactivatedAt: { $ne: null }, ghlPushedAt: null, ghlPushTries: { $lt: MAX_PUSH_TRIES } }) : 0
+    canPush(user) ? Owner.countDocuments({ accountId: user._id, reactivatedAt: { $ne: null }, ghlPushedAt: null, ghlPushTries: { $not: { $gte: MAX_PUSH_TRIES } } }) : 0
   ]);
   return { total, contactsLeft, enrichLeft, pushLeft };
 }

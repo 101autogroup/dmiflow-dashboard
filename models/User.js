@@ -47,6 +47,8 @@ const userSchema = new mongoose.Schema({
     audienceName: { type: String, default: '', trim: true },
     // Push newly re-active clients back into GHL
     ghlPush: { type: Boolean, default: false },
+    // Clients whose first signal is before this are never pushed (the backlog when push was turned on)
+    pushSince: Date,
     reactivePipelineName: { type: String, default: 'Re-Active Clients', trim: true },
     reactiveTag: { type: String, default: 'RE-ACTIVE CLIENT', trim: true },
     // Daily email listing the clients pushed in that run (sent through GHL)

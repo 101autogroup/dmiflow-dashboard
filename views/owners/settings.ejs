@@ -62,6 +62,7 @@
         <input type="checkbox" name="ghlPush" ${selected.ghlPush ? 'checked' : ''} class="w-4 h-4">
         When a sold client first shows a buying signal, tag them, add a note and open an opportunity in GHL (once per client)
       </label>
+      <p class="text-xs text-surface-500">Only clients whose first signal is in the last 3 days${selected.ghlPush && selected.pushSince ? ' and after ' + esc(new Date(selected.pushSince).toLocaleString('en-US', { timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })) + ' (when push was turned on)' : ' and after push is turned on'} are pushed. Earlier ones stay on the dashboard only. A person with several sales is tagged once.</p>
       <div class="grid sm:grid-cols-2 gap-4">
         <div>
           <label class="label">Pipeline for re-active clients</label>

@@ -31,6 +31,8 @@ const IN_MARKET_GRACE_DAYS = 60;
 const ENRICH_REFRESH_DAYS = 90;
 const CONTACT_REFRESH_DAYS = 7;
 const MAX_PUSH_TRIES = 3;
+// Only clients whose first buying signal is this recent are pushed to GHL
+const PUSH_WINDOW_DAYS = 3;
 const APP_URL = process.env.APP_URL || 'https://my.dmiflow.com';
 
 function ownerKeys(o) {
@@ -383,6 +385,7 @@ function noteBody(o) {
 
 async function resolvePushTarget(user) {
   const s = user.ownersSync, c = user.owners;
+  if (!c.pushSince) { c.pushSince = new Date(); user.markModified('owners'); }
   const name = c.reactivePipelineName || 'Re-Active Clients';
   const pipe = await ghl.findPipeline(c.ghlLocationId, name);
   if (!pipe) throw new Error(`Pipeline "${name}" not found in GHL - create it in Opportunities > Pipelines`);
@@ -392,15 +395,34 @@ async function resolvePushTarget(user) {
   s.pushStageId = stage.id;
 }
 
+/**
+ * Which re-active clients may still be pushed: first signal within the last
+ * PUSH_WINDOW_DAYS and after the push was switched on for the account (so the
+ * backlog that existed then is never pushed), not pushed yet, tries left.
+ */
+function pushQuery(user) {
+  const since = Math.max(Date.now() - PUSH_WINDOW_DAYS * DAY, new Date(user.owners.pushSince || Date.now()).getTime());
+  return {
+    accountId: user._id,
+    reactivatedAt: { $gte: new Date(since) },
+    ghlPushedAt: null,
+    ghlPushTries: { $not: { $gte: MAX_PUSH_TRIES } }
+  };
+}
+
 function isAuthError(e) { return / (401|403):/.test(String(e && e.message)); }
 
 /** Push the next re-active client that has not been pushed yet. Returns false when none are left. */
 async function nextPush(user) {
   const s = user.ownersSync, c = user.owners;
-  const o = await Owner.findOne({
-    accountId: user._id, reactivatedAt: { $ne: null }, ghlPushedAt: null, ghlPushTries: { $lt: MAX_PUSH_TRIES }
-  }).sort({ reactivatedAt: 1 }).lean();
+  const o = await Owner.findOne(pushQuery(user)).sort({ reactivatedAt: 1 }).lean();
   if (!o) return false;
+  // One person can have several sales (one per GHL opportunity): tag them once
+  const already = o.contactId && await Owner.exists({ accountId: user._id, contactId: o.contactId, ghlPushedAt: { $ne: null } });
+  if (already) {
+    await Owner.updateOne({ _id: o._id }, { $set: { ghlPushedAt: new Date(), ghlPushError: 'same GHL contact already tagged' } });
+    return true;
+  }
   try {
     let contactId = o.contactId;
     if (!contactId) {
@@ -421,6 +443,10 @@ async function nextPush(user) {
       if (!contact || !contact.id) throw new Error('GHL did not return a contact id');
       contactId = contact.id;
       await Owner.updateOne({ _id: o._id }, { $set: { contactId } });
+      if (await Owner.exists({ accountId: user._id, contactId, ghlPushedAt: { $ne: null }, _id: { $ne: o._id } })) {
+        await Owner.updateOne({ _id: o._id }, { $set: { ghlPushedAt: new Date(), ghlPushError: 'same GHL contact already tagged' } });
+        return true;
+      }
     }
     await ghl.addTags(contactId, [c.reactiveTag || 'RE-ACTIVE CLIENT']);
     await ghl.addNote(contactId, noteBody(o));
@@ -461,7 +487,7 @@ async function sendDigest(user) {
   const pushedNote = `${s.pushed} re-active client${s.pushed === 1 ? '' : 's'} pushed to GHL` + (s.pushFailed ? ` (${s.pushFailed} failed)` : '');
   if (!c.digestEmail || !s.pushed) return pushedNote;
   try {
-    const list = await Owner.find({ accountId: user._id, ghlPushedAt: { $gte: s.runStartedAt } }).sort({ lastActiveAt: -1 }).limit(200).lean();
+    const list = await Owner.find({ accountId: user._id, ghlPushedAt: { $gte: s.runStartedAt }, ghlPushError: '' }).sort({ lastActiveAt: -1 }).limit(200).lean();
     if (!list.length) return pushedNote;
     const rcpt = await ghl.upsertContact(c.ghlLocationId, { email: c.digestEmail, tags: ['dmi-flow-digest'] });
     if (!rcpt || !rcpt.id) throw new Error('no contact id for digest recipient');
@@ -565,7 +591,7 @@ async function progress(user) {
     Owner.countDocuments({ accountId: user._id }),
     Owner.countDocuments({ accountId: user._id, contactId: { $nin: [null, ''] }, contactFetchedAt: null }),
     Owner.countDocuments({ accountId: user._id, enrichStatus: 'pending' }),
-    canPush(user) ? Owner.countDocuments({ accountId: user._id, reactivatedAt: { $ne: null }, ghlPushedAt: null, ghlPushTries: { $lt: MAX_PUSH_TRIES } }) : 0
+    canPush(user) && user.owners.pushSince ? Owner.countDocuments(pushQuery(user)) : 0
   ]);
   return { total, contactsLeft, enrichLeft, pushLeft };
 }

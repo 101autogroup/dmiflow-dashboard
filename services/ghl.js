@@ -80,6 +80,18 @@ async function getContact(contactId) {
 
 // ---------------------------------------------------------------- writes
 
+/**
+ * Find an existing contact by email, then by phone. Never creates one: a new
+ * contact would fire "Contact Created" workflows (e.g. the new-lead process).
+ */
+async function findContact(locationId, { email, phone }) {
+  for (const q of [email ? { email } : null, phone ? { number: phone } : null].filter(Boolean)) {
+    const r = await ghl('/contacts/search/duplicate', { locationId, ...q });
+    if (r && r.contact && r.contact.id) return r.contact;
+  }
+  return null;
+}
+
 /** Create or update a contact (matched by email/phone per the location's duplicate settings). */
 async function upsertContact(locationId, fields) {
   const r = await ghl('/contacts/upsert', {}, 'POST', { locationId, ...fields });
@@ -106,6 +118,6 @@ async function sendEmail(contactId, subject, html) {
 
 module.exports = {
   getPipelines, findPipeline, listOpportunities, getContact,
-  upsertContact, addTags, addNote, upsertOpportunity, sendEmail,
+  findContact, upsertContact, addTags, addNote, upsertOpportunity, sendEmail,
   configured: () => !!process.env.GHL_API_TOKEN
 };

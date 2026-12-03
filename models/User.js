@@ -76,7 +76,8 @@ const userSchema = new mongoose.Schema({
     pushPipelineId: { type: String, default: '' },
     pushStageId: { type: String, default: '' },
     pushed: { type: Number, default: 0 },
-    pushFailed: { type: Number, default: 0 }
+    pushFailed: { type: Number, default: 0 },
+    notInGhl: { type: Number, default: 0 }
   },
   createdAt: {
     type: Date,

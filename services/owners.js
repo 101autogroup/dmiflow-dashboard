@@ -473,21 +473,25 @@ async function nextPush(user) {
   try {
     let contactId = o.contactId;
     if (!contactId) {
-      // spreadsheet import: find or create the contact in GHL
+      // spreadsheet import: use the contact only if it already exists in GHL.
+      // Never create one - a new contact fires "Contact Created" new-lead workflows.
       const en = o.enriched || {};
-      const email = o.email || (en.emails || [])[0] || '';
-      const phone = o.phone || (en.phones || [])[0] || '';
-      if (!email && !phone) {
-        await Owner.updateOne({ _id: o._id }, { $set: { ghlPushError: 'No email or phone to create a GHL contact' }, $inc: { ghlPushTries: MAX_PUSH_TRIES } });
-        s.pushFailed++;
+      let contact = null;
+      for (const email of [o.email, ...(o.otherEmails || []), ...(en.emails || [])].filter(Boolean).slice(0, 4)) {
+        contact = await ghl.findContact(c.ghlLocationId, { email });
+        if (contact) break;
+      }
+      if (!contact) {
+        for (const phone of [o.phone, ...(o.otherPhones || []), ...(en.phones || [])].filter(Boolean).slice(0, 3)) {
+          contact = await ghl.findContact(c.ghlLocationId, { phone });
+          if (contact) break;
+        }
+      }
+      if (!contact) {
+        await Owner.updateOne({ _id: o._id }, { $set: { ghlPushError: 'Not in GHL - left on the dashboard only (no contact is created)' }, $inc: { ghlPushTries: MAX_PUSH_TRIES } });
+        s.notInGhl = (s.notInGhl || 0) + 1;
         return true;
       }
-      const contact = await ghl.upsertContact(c.ghlLocationId, {
-        firstName: o.firstName || '', lastName: o.lastName || '',
-        email: email || undefined, phone: phone || undefined,
-        source: 'DMI Flow Re-Active Sold Clients'
-      });
-      if (!contact || !contact.id) throw new Error('GHL did not return a contact id');
       contactId = contact.id;
       await Owner.updateOne({ _id: o._id }, { $set: { contactId } });
       if (await Owner.exists({ accountId: user._id, contactId, ghlPushedAt: { $ne: null }, _id: { $ne: o._id } })) {
@@ -531,13 +535,14 @@ function digestHtml(user, list) {
 
 async function sendDigest(user) {
   const s = user.ownersSync, c = user.owners;
-  const pushedNote = `${s.pushed} re-active client${s.pushed === 1 ? '' : 's'} pushed to GHL` + (s.pushFailed ? ` (${s.pushFailed} failed)` : '');
+  const pushedNote = `${s.pushed} re-active client${s.pushed === 1 ? '' : 's'} pushed to GHL` + (s.pushFailed ? ` (${s.pushFailed} failed)` : '') +
+    (s.notInGhl ? ` · ${s.notInGhl} not in GHL, left on the dashboard` : '');
   if (!c.digestEmail || !s.pushed) return pushedNote;
   try {
     const list = await Owner.find({ accountId: user._id, ghlPushedAt: { $gte: s.runStartedAt }, ghlPushError: '' }).sort({ lastActiveAt: -1 }).limit(200).lean();
     if (!list.length) return pushedNote;
-    const rcpt = await ghl.upsertContact(c.ghlLocationId, { email: c.digestEmail, tags: ['dmi-flow-digest'] });
-    if (!rcpt || !rcpt.id) throw new Error('no contact id for digest recipient');
+    const rcpt = await ghl.findContact(c.ghlLocationId, { email: c.digestEmail });
+    if (!rcpt || !rcpt.id) throw new Error(`${c.digestEmail} is not a contact in GHL - add it there to receive the digest`);
     await ghl.sendEmail(rcpt.id, `${list.length} past customer${list.length === 1 ? '' : 's'} shopping again - RE-ACTIVE CLIENTS`, digestHtml(user, list));
     return pushedNote + ` · digest emailed to ${c.digestEmail}`;
   } catch (e) {
@@ -571,6 +576,7 @@ async function runStep(user, deadline) {
     s.pushStageId = '';
     s.pushed = 0;
     s.pushFailed = 0;
+    s.notInGhl = 0;
   }
 
   try {

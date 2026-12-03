@@ -329,6 +329,12 @@ router.get('/cron', async (req, res) => {
   try {
     const accounts = await User.find({ 'owners.enabled': true });
     for (const u of accounts) {
+      const st = u.ownersSync || {};
+      // Several cron calls a day continue one run; once today's run is done, the rest skip
+      if ((!st.phase || st.phase === 'idle') && st.lastCompletedAt && Date.now() - new Date(st.lastCompletedAt) < 12 * 3600000) {
+        results.push({ account: u.name, phase: 'idle', done: true, skipped: 'already synced today' });
+        continue;
+      }
       let r = { done: false };
       while (!r.done && Date.now() < deadline) r = await owners.runStep(u, Math.min(deadline, Date.now() + 60000));
       results.push({ account: u.name, phase: r.phase, done: r.done, error: r.error || '' });

@@ -43,6 +43,9 @@ const userSchema = new mongoose.Schema({
     enabled: { type: Boolean, default: false },
     ghlLocationId: { type: String, default: '', trim: true },
     pipelineName: { type: String, default: 'Sold Clients', trim: true },
+    // Also import new sales from a stage of another pipeline (e.g. New Leads Pipeline > Sold)
+    soldStagePipeline: { type: String, default: '', trim: true },
+    soldStageName: { type: String, default: '', trim: true },
     audienceId: { type: String, default: '', trim: true },
     audienceName: { type: String, default: '', trim: true },
     // Push newly re-active clients back into GHL

@@ -100,7 +100,51 @@ async function importFromGhl(user) {
     );
     if (r.upsertedCount) created++;
   }
-  return `${opps.length} sold clients in "${pipe.name}" (${created} new)`;
+  let note = `${opps.length} sold clients in "${pipe.name}" (${created} new)`;
+  if (cfg.soldStagePipeline && cfg.soldStageName) note += ' · ' + await importSoldStage(user);
+  return note;
+}
+
+/**
+ * New sales: opportunities that reached the "Sold" stage of the leads pipeline.
+ * Sale date = when the opportunity moved to that stage. A person already on
+ * file (same GHL contact) is not added twice.
+ */
+async function importSoldStage(user) {
+  const cfg = user.owners;
+  const pipe = await ghl.findPipeline(cfg.ghlLocationId, cfg.soldStagePipeline);
+  if (!pipe) return `pipeline "${cfg.soldStagePipeline}" not found - sold-stage import skipped`;
+  const want = String(cfg.soldStageName).trim().toLowerCase();
+  const stage = (pipe.stages || []).find(st => String(st.name || '').trim().toLowerCase() === want);
+  if (!stage) return `stage "${cfg.soldStageName}" not found in "${pipe.name}" - sold-stage import skipped`;
+  const opps = await ghl.listOpportunities(cfg.ghlLocationId, pipe.id, stage.id);
+  let created = 0;
+  for (const o of opps) {
+    const c = o.contact || {};
+    const contactId = o.contactId || c.id || '';
+    const externalId = String(o.id);
+    if (!(await Owner.exists({ accountId: user._id, externalId }))) {
+      if (contactId && await Owner.exists({ accountId: user._id, contactId })) continue;
+      const keys = [...mk.buildKeys({ emails: [c.email], phones: [c.phone] })];
+      if (keys.length && await Owner.exists({ accountId: user._id, matchKeys: { $in: keys } })) continue;
+    }
+    const nm = splitName(c.name || o.name);
+    const soldAt = o.lastStageChangeAt || o.lastStatusChangeAt || o.updatedAt || o.createdAt;
+    const r = await Owner.updateOne(
+      { accountId: user._id, externalId },
+      {
+        $set: { source: 'ghl', contactId, deal: o.name || '', stage: stage.name, status: o.status || '', value: Number(o.monetaryValue) || 0 },
+        $setOnInsert: {
+          soldAt: soldAt ? new Date(soldAt) : new Date(),
+          firstName: nm.firstName, lastName: nm.lastName,
+          email: (c.email || '').toLowerCase(), phone: c.phone || ''
+        }
+      },
+      { upsert: true }
+    );
+    if (r.upsertedCount) created++;
+  }
+  return `${opps.length} in "${pipe.name}" > ${stage.name} (${created} new)`;
 }
 
 async function refreshKeys(id) {

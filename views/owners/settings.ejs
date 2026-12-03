@@ -43,6 +43,17 @@
       <label class="label">Sold clients pipeline name</label>
       <input type="text" name="pipelineName" value="${esc(selected.pipelineName || 'Sold Clients')}" class="input">
     </div>
+    <div class="grid sm:grid-cols-2 gap-4">
+      <div>
+        <label class="label">Also add new sales from pipeline (optional)</label>
+        <input type="text" name="soldStagePipeline" value="${esc(selected.soldStagePipeline || '')}" class="input" placeholder="New Leads Pipeline">
+      </div>
+      <div>
+        <label class="label">...when they reach stage</label>
+        <input type="text" name="soldStageName" value="${esc(selected.soldStageName || '')}" class="input" placeholder="Sold">
+      </div>
+      <p class="text-xs text-surface-500 sm:col-span-2">Every daily sync adds opportunities in this stage as sold clients (sale date = when they moved to the stage). People already on the list are not added twice.</p>
+    </div>
     <div>
       <label class="label">In-market audience</label>
       ${audiences.length ? `

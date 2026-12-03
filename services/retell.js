@@ -230,7 +230,9 @@ async function listCalls(options = {}) {
         params.pagination_key = paginationKey;
       }
 
-      const batch = await client.call.list(params);
+      // POST /v2/list-calls was retired by Retell; v3 returns { items, pagination_key, has_more }.
+      const response = await client.post('/v3/list-calls', { body: params });
+      const batch = response?.items || [];
 
       if (!batch || batch.length === 0) {
         hasMore = false;
@@ -241,9 +243,9 @@ async function listCalls(options = {}) {
         allCalls.push(slimCall(call));
       }
 
-      paginationKey = batch[batch.length - 1].call_id;
+      paginationKey = response?.pagination_key || null;
 
-      if (batch.length < batchSize || !paginationKey) {
+      if (!response?.has_more || !paginationKey) {
         hasMore = false;
       }
 

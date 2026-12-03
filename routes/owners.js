@@ -256,13 +256,17 @@ router.post('/settings', requireAdmin, async (req, res) => {
   try {
     const u = await User.findById(req.body.account);
     if (!u) return res.redirect('/owners/settings');
+    const prev = u.owners || {};
+    const pushOn = req.body.ghlPush === 'on';
     u.owners = {
+      // turning push on starts from now; leaving it on keeps the original start
+      pushSince: pushOn ? (prev.ghlPush && prev.pushSince ? prev.pushSince : new Date()) : null,
       enabled: req.body.enabled === 'on',
       ghlLocationId: String(req.body.ghlLocationId || '').trim(),
       pipelineName: String(req.body.pipelineName || 'Sold Clients').trim(),
       audienceId: String(req.body.audienceId || '').trim(),
       audienceName: String(req.body.audienceName || '').trim(),
-      ghlPush: req.body.ghlPush === 'on',
+      ghlPush: pushOn,
       reactivePipelineName: String(req.body.reactivePipelineName || 'Re-Active Clients').trim(),
       reactiveTag: String(req.body.reactiveTag || 'RE-ACTIVE CLIENT').trim(),
       digestEmail: String(req.body.digestEmail || '').trim().toLowerCase()

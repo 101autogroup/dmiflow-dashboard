@@ -59,6 +59,14 @@ router.post('/login', requireGuest, async (req, res) => {
   }
 });
 
+// Public sign-up is turned off: client accounts are created by an admin.
+// Set ALLOW_PUBLIC_SIGNUP=true to turn it back on.
+const signupEnabled = () => process.env.ALLOW_PUBLIC_SIGNUP === 'true';
+router.use('/signup', (req, res, next) => {
+  if (!signupEnabled()) return res.redirect('/login');
+  next();
+});
+
 // GET /signup
 router.get('/signup', requireGuest, (req, res) => {
   res.render('auth/signup', {

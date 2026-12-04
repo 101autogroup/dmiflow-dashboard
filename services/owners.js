@@ -33,7 +33,7 @@ const CONTACT_REFRESH_DAYS = 7;
 const MAX_PUSH_TRIES = 3;
 // Only clients whose first buying signal is this recent are pushed to GHL
 const PUSH_WINDOW_DAYS = 3;
-const APP_URL = process.env.APP_URL || 'https://my.dmiflow.com';
+const APP_URL = process.env.APP_URL || 'https://my.emilytix.com';
 
 function ownerKeys(o) {
   const en = o.enriched || {};

@@ -1,5 +1,5 @@
 /** @type {import('tailwindcss').Config} */
-// Palette and fonts match dmiflow.com: ink backgrounds, amber accent, green "live" signal.
+// Palette and fonts match emilytix.com: ink backgrounds, amber accent, green "live" signal.
 module.exports = {
   content: ["./views/**/*.ejs"],
   theme: {

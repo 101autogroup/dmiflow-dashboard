@@ -299,7 +299,8 @@ async function matchWebsite(user) {
       if (!found.has(id)) found.set(id, []);
       found.get(id).push({
         type: 'website', source: 'pixel:' + String(v._id), firstAt, lastAt: v.lastSeen || firstAt, active: true,
-        visits: pages.length || 1, lastPage: pages.length ? pages[pages.length - 1].url : '', matchedOn: mk.describeKey(key)
+        visits: pages.length || 1, lastPage: pages.length ? pages[pages.length - 1].url : '', matchedOn: mk.describeKey(key),
+        strong: mk.keyRank(key) <= 1
       });
     }
   }
@@ -316,53 +317,161 @@ async function matchWebsite(user) {
   return `${visitors} website visitors checked, ${found.size} sold clients found on the site`;
 }
 
+/** Intent audiences for this account: the configured list, or the legacy single audience. */
+function audienceList(user) {
+  const c = user.owners || {};
+  const list = (c.audiences || []).filter(x => x && x.id).map(x => ({ id: x.id, name: x.name || '', topic: x.topic || 'Car shopping', tier: x.tier === 'medium' ? 'medium' : 'high' }));
+  if (list.length) return list;
+  return c.audienceId ? [{ id: c.audienceId, name: c.audienceName || '', topic: 'Car shopping', tier: 'high' }] : [];
+}
+
+/**
+ * One-time switch of the NCS account from the old keyword audience to the
+ * "NCS Radar - ..." intent audiences, found by name through the API (so the
+ * API's ids are used). Runs only while the account has no audiences list.
+ */
+const RADAR_AUDIENCES = [
+  { name: 'NCS Radar - New Car Shoppers (High)', topic: 'New cars', tier: 'high' },
+  { name: 'NCS Radar - Lease Shoppers (High)', topic: 'Leases', tier: 'high' },
+  { name: 'NCS Radar - Used Car Shoppers (High)', topic: 'Used cars', tier: 'high' },
+  { name: 'NCS Radar - Trade-in and Financing (High)', topic: 'Trade-in & financing', tier: 'high' },
+  { name: 'NCS Radar - Car Shopping Sites (High)', topic: 'Edmunds / Cars.com', tier: 'high' },
+  { name: 'NCS Radar - All Car Shoppers (Medium)', topic: 'Car shopping', tier: 'medium' }
+];
+async function autoConfigureRadar(user) {
+  const c = user.owners || {};
+  if ((c.audiences || []).length || !al.configured()) return '';
+  const isNcs = /NCS Owners in Market/i.test(c.audienceName || '') || c.audienceId === '096fcc46-66ad-4143-a163-32f0e368f1b0';
+  if (!isNcs) return '';
+  const all = await al.listAudiences();
+  const byName = new Map(all.map(a => [String(a.name || '').trim(), a]));
+  const list = RADAR_AUDIENCES.map(r => { const a = byName.get(r.name); return a ? { id: String(a.id || a.audience_id || a._id), name: r.name, topic: r.topic, tier: r.tier } : null; }).filter(Boolean);
+  if (list.length < RADAR_AUDIENCES.length) return `intent audiences not all found yet (${list.length}/${RADAR_AUDIENCES.length})`;
+  user.owners.audiences = list;
+  user.markModified('owners');
+  await user.save();
+  return `switched to ${list.length} intent audiences`;
+}
+
+/** One page of the current audience. Returns true once every audience has been read. */
 async function audienceStep(user) {
   const s = user.ownersSync;
-  const audienceId = user.owners.audienceId;
+  const list = audienceList(user);
+  const idx = s.audienceIdx || 0;
+  if (idx >= list.length) return true;
+  const aud = list[idx];
+  const runs = s.audienceRuns || {};
+  const run = runs[aud.id] || { records: 0, hits: {} };
   const page = (s.audiencePage || 0) + 1;
-  const r = await al.audiencePage(audienceId, page);
+  const r = await al.audiencePage(aud.id, page);
   s.audienceTotalPages = r.totalPages;
-  s.audienceRecords = r.total;
-  const idx = await keyIndex(user);
-  const seen = new Set((s.audienceSeen || []).map(String));
-  const how = { ...(s.audienceHow || {}) }; // ownerId -> strongest key seen
+  run.records = r.total;
+  const idxKeys = await keyIndex(user);
   for (const rec of r.records) {
-    for (const { owner, key } of lookup(idx, mk.keysFromRecord(rec))) {
+    for (const { owner, key } of lookup(idxKeys, mk.keysFromRecord(rec))) {
       const graceEnd = owner.soldAt ? new Date(owner.soldAt).getTime() + IN_MARKET_GRACE_DAYS * DAY : 0;
       if (Date.now() <= graceEnd) continue;
       const id = String(owner._id);
-      seen.add(id);
-      if (!how[id] || mk.keyRank(key) < mk.keyRank(how[id])) how[id] = key;
+      if (!run.hits[id] || mk.keyRank(key) < mk.keyRank(run.hits[id])) run.hits[id] = key;
     }
   }
-  s.audienceSeen = [...seen];
-  s.audienceHow = how;
+  runs[aud.id] = run;
+  s.audienceRuns = runs;
   s.audiencePage = page;
-  return !r.records.length || !r.totalPages || page >= r.totalPages;
+  user.markModified('ownersSync');
+  if (!r.records.length || !r.totalPages || page >= r.totalPages) {
+    s.audienceIdx = idx + 1;
+    s.audiencePage = 0;
+    s.audienceTotalPages = 0;
+  }
+  return s.audienceIdx >= list.length;
 }
 
+/** Turn this run's audience hits into in_market signals (one per audience). */
 async function finalizeAudience(user) {
   const s = user.ownersSync;
-  const source = 'aud:' + user.owners.audienceId;
-  if (!s.audienceRecords) return 'audience snapshot was empty - in-market status left unchanged';
-  const seen = new Set((s.audienceSeen || []).map(String));
+  const list = audienceList(user);
+  const runs = s.audienceRuns || {};
+  const current = new Set(list.map(a => 'aud:' + a.id));
   const now = new Date();
   const owners = await Owner.find({ accountId: user._id }).select('_id signals').lean();
+  const notes = [];
   let newly = 0;
   for (const o of owners) {
     const id = String(o._id);
-    const sigs = (o.signals || []).slice();
-    const i = sigs.findIndex(x => x.type === 'in_market' && x.source === source);
-    if (seen.has(id)) {
-      const matchedOn = mk.describeKey((s.audienceHow || {})[id]) || 'audience';
-      if (i >= 0) sigs[i] = { ...sigs[i], lastAt: now, active: true, matchedOn };
-      else { sigs.push({ type: 'in_market', source, firstAt: s.runStartedAt || now, lastAt: now, active: true, matchedOn }); newly++; }
-    } else if (i >= 0 && sigs[i].active) {
-      sigs[i] = { ...sigs[i], active: false };
-    } else continue;
-    await Owner.updateOne({ _id: o._id }, { $set: { signals: sigs } });
+    let sigs = (o.signals || []).slice();
+    let changed = false;
+    for (const aud of list) {
+      const run = runs[aud.id];
+      if (!run || !run.records) continue; // empty snapshot: leave this audience's signals as they were
+      const source = 'aud:' + aud.id;
+      const i = sigs.findIndex(x => x.type === 'in_market' && x.source === source);
+      const key = run.hits[id];
+      if (key) {
+        const sig = { type: 'in_market', source, firstAt: i >= 0 ? sigs[i].firstAt : (s.runStartedAt || now), lastAt: now, active: true,
+          matchedOn: mk.describeKey(key), topic: aud.topic, tier: aud.tier, strong: mk.keyRank(key) <= 1 };
+        if (i >= 0) sigs[i] = sig; else { sigs.push(sig); newly++; }
+        changed = true;
+      } else if (i >= 0 && sigs[i].active) {
+        sigs[i] = { ...sigs[i], active: false };
+        changed = true;
+      }
+    }
+    // audiences no longer configured stop counting
+    // audiences no longer configured (e.g. the old keyword audience) stop counting, now and in history
+    sigs = sigs.map(x => (x.type === 'in_market' && !x.retired && String(x.source).startsWith('aud:') && !current.has(x.source)) ? (changed = true, { ...x, active: false, retired: true }) : x);
+    if (changed) await Owner.updateOne({ _id: o._id }, { $set: { signals: sigs } });
   }
-  return `${s.audienceRecords.toLocaleString()} in-market shoppers checked, ${seen.size} sold clients in market (${newly} new)`;
+  for (const aud of list) {
+    const run = runs[aud.id] || { records: 0, hits: {} };
+    notes.push(`${aud.topic} (${aud.tier}): ${Number(run.records || 0).toLocaleString()} shoppers, ${Object.keys(run.hits || {}).length} sold clients`);
+  }
+  return notes.join(' · ') + ` (${newly} new signals)`;
+}
+
+// ---------------------------------------------------------------- scoring
+
+const VDP_RX = /\/(vehicle|vehicles|inventory|vdp|new-|used-|certified|detail|cars-for-sale)|vin=|[a-hj-npr-z0-9]{17}/i;
+
+/** Email/phone match, as opposed to name + ZIP or household address. */
+function isStrong(x) {
+  if (typeof x.strong === 'boolean') return x.strong;
+  return /^(email|phone)/i.test(String(x.matchedOn || ''));
+}
+
+function tierOf(x) { return x.tier === 'medium' ? 'medium' : 'high'; }
+
+/** Signals that may make a client "Shopping now" and be pushed to the CRM. */
+function qualifies(x, now) {
+  if (x.retired || !isStrong(x)) return false;
+  if (x.type === 'website') return true;
+  return x.type === 'in_market' && tierOf(x) === 'high';
+}
+
+/**
+ * 0-100 buyer score:
+ *   high-intent in-market (email/phone match)  50, plus 10 per extra topic (max 20)
+ *   medium-intent or weak match only           20
+ *   own website visit in 30 days (strong)      30, +10 if a vehicle page, +5 if 3+ visits
+ *   last signal within 3 days                  +10
+ */
+function scoreOf(sigs, now) {
+  const recent = x => x.lastAt && now - new Date(x.lastAt).getTime() < 30 * DAY;
+  const market = sigs.filter(x => x.type === 'in_market' && x.active && !x.retired);
+  const site = sigs.filter(x => x.type === 'website' && recent(x));
+  let score = 0;
+  const strongHigh = market.filter(x => isStrong(x) && tierOf(x) === 'high');
+  if (strongHigh.length) score += 50 + Math.min(20, 10 * (new Set(strongHigh.map(x => x.topic || '')).size - 1));
+  else if (market.length) score += 20;
+  const strongSite = site.filter(isStrong);
+  if (strongSite.length) {
+    score += 30;
+    if (strongSite.some(x => VDP_RX.test(x.lastPage || ''))) score += 10;
+    if (strongSite.reduce((n, x) => n + (x.visits || 0), 0) >= 3) score += 5;
+  } else if (site.length) score += 10;
+  const last = Math.max(0, ...market.concat(site).map(x => new Date(x.lastAt || 0).getTime()));
+  if (score && now - last < 3 * DAY) score += 10;
+  return Math.min(100, score);
 }
 
 async function rollup(user) {
@@ -370,19 +479,27 @@ async function rollup(user) {
   const owners = await Owner.find({ accountId: user._id }).select('_id signals').lean();
   for (const o of owners) {
     const sigs = o.signals || [];
-    const firsts = sigs.map(x => x.firstAt && new Date(x.firstAt).getTime()).filter(Boolean);
-    const lasts = sigs.map(x => x.lastAt && new Date(x.lastAt).getTime()).filter(Boolean);
+    // Only strong, high-intent signals count as re-activated (dates, flags, CRM push)
+    const good = sigs.filter(x => qualifies(x, now));
+    const firsts = good.map(x => x.firstAt && new Date(x.firstAt).getTime()).filter(Boolean);
+    const lasts = good.map(x => x.lastAt && new Date(x.lastAt).getTime()).filter(Boolean);
+    const inMarketNow = good.some(x => x.type === 'in_market' && x.active);
+    const onWebsite30d = good.some(x => x.type === 'website' && x.lastAt && new Date(x.lastAt).getTime() > now - 30 * DAY);
+    const weak = sigs.filter(x => !qualifies(x, now) && ((x.type === 'in_market' && x.active) || (x.type === 'website' && x.lastAt && new Date(x.lastAt).getTime() > now - 30 * DAY)));
+    const possibleNow = !inMarketNow && !onWebsite30d && weak.length > 0;
+    const topics = [...new Set(sigs.filter(x => x.type === 'in_market' && x.active && x.topic).map(x => x.topic))];
     await Owner.updateOne({ _id: o._id }, {
       $set: {
         reactivatedAt: firsts.length ? new Date(Math.min(...firsts)) : null,
         lastActiveAt: lasts.length ? new Date(Math.max(...lasts)) : null,
-        inMarketNow: sigs.some(x => x.type === 'in_market' && x.active),
-        onWebsite30d: sigs.some(x => x.type === 'website' && x.lastAt && new Date(x.lastAt).getTime() > now - 30 * DAY)
+        inMarketNow, onWebsite30d, possibleNow,
+        possibleLastAt: weak.length ? new Date(Math.max(...weak.map(x => new Date(x.lastAt || x.firstAt || 0).getTime()))) : null,
+        topics,
+        score: scoreOf(sigs, now)
       }
     });
   }
 }
-
 
 // ---------------------------------------------------------------- push to GHL
 
@@ -400,8 +517,8 @@ function fullName(o) { return [o.firstName, o.lastName].filter(Boolean).join(' '
 /** Short label for the client's signals, strongest first. */
 function signalLabel(o) {
   const sigs = o.signals || [];
-  const site = sigs.some(x => x.type === 'website' && x.lastAt && Date.now() - new Date(x.lastAt) < 30 * DAY);
-  const market = sigs.some(x => x.type === 'in_market' && x.active);
+  const site = sigs.some(x => x.type === 'website' && qualifies(x) && x.lastAt && Date.now() - new Date(x.lastAt) < 30 * DAY);
+  const market = sigs.some(x => x.type === 'in_market' && x.active && qualifies(x));
   if (site && market) return 'Shopping now + on your website';
   if (market) return 'Shopping now (in-market data)';
   if (site) return 'On your website';
@@ -410,7 +527,8 @@ function signalLabel(o) {
 
 function noteBody(o) {
   const sigs = (o.signals || []).slice().sort((a, b) => new Date(b.lastAt || b.firstAt) - new Date(a.lastAt || a.firstAt));
-  const lines = [`RE-ACTIVE CLIENT - ${signalLabel(o)}, first signal ${fmtDay(o.reactivatedAt)}`];
+  const lines = [`RE-ACTIVE CLIENT - ${signalLabel(o)}, first signal ${fmtDay(o.reactivatedAt)}` + (o.score ? ` · buyer score ${o.score}/100` : '')];
+  if ((o.topics || []).length) lines.push('Researching: ' + o.topics.join(', '));
   const bought = [o.deal || 'vehicle', o.soldAt ? 'sold ' + fmtDay(o.soldAt) : '', o.salesperson ? 'salesperson ' + o.salesperson : '', o.dealership || '']
     .filter(Boolean).join(' · ');
   lines.push('Bought: ' + bought);
@@ -418,7 +536,7 @@ function noteBody(o) {
     if (x.type === 'website') {
       lines.push(`Website: ${x.visits || 1} visit(s), last ${fmtDay(x.lastAt)}${x.lastPage ? ' - ' + x.lastPage : ''}${x.matchedOn ? ' (matched on ' + x.matchedOn + ')' : ''}`);
     } else {
-      lines.push(`In-market shopper data: first seen ${fmtDay(x.firstAt)}${x.active ? ', still in market' : ''}${x.matchedOn ? ' (matched on ' + x.matchedOn + ')' : ''}`);
+      lines.push(`In-market${x.topic ? ' - ' + x.topic : ''}${x.tier ? ' (' + x.tier + ' intent)' : ''}: first seen ${fmtDay(x.firstAt)}${x.active ? ', still in market' : ''}${x.matchedOn ? ' (matched on ' + x.matchedOn + ')' : ''}`);
     }
   }
   if (o.doNotContact) lines.push('NOTE: marked DO NOT CONTACT in the sold-client list.');
@@ -521,7 +639,7 @@ function digestHtml(user, list) {
   const esc = v => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const rows = list.map(o => `<tr>
     <td style="padding:6px 10px;border-bottom:1px solid #eee"><b>${esc(fullName(o))}</b><br><span style="color:#666">${esc(o.email || '')} ${esc(o.phone || '')}</span></td>
-    <td style="padding:6px 10px;border-bottom:1px solid #eee">${esc(signalLabel(o))}</td>
+    <td style="padding:6px 10px;border-bottom:1px solid #eee">${esc(signalLabel(o))}${o.score ? '<br><span style="color:#666">Score ' + o.score + '/100' + ((o.topics || []).length ? ' · ' + esc(o.topics.join(', ')) : '') + '</span>' : ''}</td>
     <td style="padding:6px 10px;border-bottom:1px solid #eee">${esc(o.deal || '')}<br><span style="color:#666">sold ${esc(fmtDay(o.soldAt))}</span></td>
     <td style="padding:6px 10px;border-bottom:1px solid #eee"><a href="${APP_URL}/owners/person/${o._id}">View</a>${o.doNotContact ? '<br><b style="color:#b00">Do not contact</b>' : ''}</td>
   </tr>`).join('');
@@ -563,6 +681,7 @@ async function runStep(user, deadline) {
   const save = async () => { s.lastStepAt = new Date(); user.markModified('ownersSync'); await user.save(); };
 
   if (!s.phase || s.phase === 'idle') {
+    try { const n = await autoConfigureRadar(user); if (n) notes.push(n); } catch (e) { notes.push('intent audience setup: ' + e.message.slice(0, 120)); }
     s.phase = 'import';
     s.runStartedAt = new Date();
     s.audiencePage = 0;
@@ -570,6 +689,8 @@ async function runStep(user, deadline) {
     s.audienceRecords = 0;
     s.audienceSeen = [];
     s.audienceHow = {};
+    s.audienceIdx = 0;
+    s.audienceRuns = {};
     s.lastError = '';
     s.summary = '';
     s.pushPipelineId = '';
@@ -596,7 +717,7 @@ async function runStep(user, deadline) {
         else continue;
       } else if (s.phase === 'website') {
         notes.push(await matchWebsite(user));
-        s.phase = user.owners.audienceId && al.configured() ? 'audience' : 'finish';
+        s.phase = audienceList(user).length && al.configured() ? 'audience' : 'finish';
       } else if (s.phase === 'audience') {
         const finished = await audienceStep(user);
         if (finished) { notes.push(await finalizeAudience(user)); s.phase = 'finish'; }
@@ -651,4 +772,4 @@ async function progress(user) {
   return { total, contactsLeft, enrichLeft, pushLeft };
 }
 
-module.exports = { runStep, progress, rollup, ownerKeys, lookup, visitorKeys, WEBSITE_GRACE_DAYS, IN_MARKET_GRACE_DAYS };
+module.exports = { runStep, progress, rollup, audienceList, autoConfigureRadar, qualifies, scoreOf, isStrong, ownerKeys, lookup, visitorKeys, WEBSITE_GRACE_DAYS, IN_MARKET_GRACE_DAYS };

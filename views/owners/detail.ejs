@@ -14,6 +14,7 @@
           <span class="badge ${row.status.key === 'hot' || row.status.key === 'market' ? 'badge-success' : row.status.key === 'site' ? 'badge-hot' : 'badge-default'}">${esc(row.status.label)}</span>
         </div>
         <p class="text-surface-400 mt-1">${esc(o.deal)}${o.stage ? ' &middot; ' + esc(o.stage) : ''}</p>
+        ${row.score || row.topics.length ? `<p class="text-sm text-surface-300 mt-2">${row.score ? 'Buyer score <b class="text-surface-50">' + row.score + '/100</b>' : ''}${row.topics.length ? (row.score ? ' &middot; ' : '') + 'Researching: <b class="text-surface-50">' + esc(row.topics.join(', ')) + '</b>' : ''}${row.intent ? ' &middot; ' + esc(row.intent) + ' intent' : ''}</p>` : ''}
       </div>
       <div class="flex flex-wrap gap-6 text-sm">
         <div><p class="stat-label mb-1">Sold</p><p class="text-surface-100">${esc(soldAt) || '&mdash;'}</p></div>
@@ -74,14 +75,14 @@
       <li class="flex gap-3">
         <span class="mt-1.5 w-2.5 h-2.5 rounded-full flex-shrink-0 ${s.type === 'in_market' ? 'bg-emerald-400' : 'bg-brand-500'}"></span>
         <div class="min-w-0">
-          <p class="text-surface-100 font-medium">${esc(s.title)}${s.type === 'in_market' ? (s.active ? ' <span class="badge badge-success ml-1">now</span>' : ' <span class="badge badge-default ml-1">ended</span>') : ''}</p>
+          <p class="text-surface-100 font-medium">${esc(s.title)}${s.topic && s.type === 'in_market' ? ': ' + esc(s.topic) : ''}${s.type === 'in_market' ? (s.active ? ' <span class="badge badge-success ml-1">now</span>' : ' <span class="badge badge-default ml-1">ended</span>') : ''}${s.tier ? ' <span class="badge badge-default ml-1">' + esc(s.tier) + '</span>' : ''}${s.counts ? '' : ' <span class="badge badge-default ml-1">possible only</span>'}</p>
           <p class="text-sm text-surface-400">
             ${s.type === 'website'
               ? 'First visit ' + esc(s.firstAt) + (s.lastAt && s.lastAt !== s.firstAt ? ' &middot; last visit ' + esc(s.lastAt) : '') + ' &middot; ' + s.visits + ' page view' + (s.visits === 1 ? '' : 's')
               : 'First seen ' + esc(s.firstAt) + ' &middot; last seen ' + esc(s.lastAt)}
           </p>
           ${s.lastPage ? `<a href="${esc(s.lastPage)}" target="_blank" rel="noopener noreferrer" class="text-xs font-mono text-brand-300 hover:underline break-all">${esc(s.lastPage)}</a>` : ''}
-          ${s.matchedOn ? `<p class="text-xs text-surface-500">Matched on ${esc(s.matchedOn)}</p>` : ''}
+          ${s.matchedOn ? `<p class="text-xs text-surface-500">Matched on ${esc(s.matchedOn)}${s.strong ? '' : ' (weaker match: could be a family member or someone with the same name)'}</p>` : ''}
         </div>
       </li>`).join('')}
     </ol>`}

@@ -48,6 +48,12 @@ const userSchema = new mongoose.Schema({
     soldStageName: { type: String, default: '', trim: true },
     audienceId: { type: String, default: '', trim: true },
     audienceName: { type: String, default: '', trim: true },
+    // Intent audiences checked daily (replaces the single audienceId when set).
+    // tier 'high' can make a client "Shopping now"; 'medium' only ever makes them "Possible".
+    audiences: {
+      type: [{ id: String, name: String, topic: String, tier: { type: String, enum: ['high', 'medium'], default: 'high' }, _id: false }],
+      default: []
+    },
     // Push newly re-active clients back into GHL
     ghlPush: { type: Boolean, default: false },
     // Clients whose first signal is before this are never pushed (the backlog when push was turned on)
@@ -68,6 +74,9 @@ const userSchema = new mongoose.Schema({
     audienceTotalPages: { type: Number, default: 0 },
     audienceRecords: { type: Number, default: 0 },
     audienceSeen: { type: [mongoose.Schema.Types.ObjectId], default: [] },
+    // multi-audience run: which audience is being paged, and per audience: records seen + ownerId -> best key
+    audienceIdx: { type: Number, default: 0 },
+    audienceRuns: { type: mongoose.Schema.Types.Mixed, default: {} },
     // ownerId -> strongest match key seen this run (shown as "Matched on ...")
     audienceHow: { type: mongoose.Schema.Types.Mixed, default: {} },
     lastError: { type: String, default: '' },

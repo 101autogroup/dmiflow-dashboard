@@ -306,17 +306,17 @@
     <a href="/owners?show=market${acctQs ? '&' + esc(acctQs) : ''}" class="kpi kpi-green block hover:border-brand-500/40 transition-colors">
       <p class="stat-label">Shopping now</p>
       <p class="kpi-value text-emerald-400">${stats.inMarket.toLocaleString()}</p>
-      <p class="text-xs text-surface-500 mt-1">in today's in-market data &middot; view &rarr;</p>
+      <p class="text-xs text-surface-500 mt-1">high intent, email/phone match &middot; ${stats.newThisMonth.toLocaleString()} new in 30 days</p>
     </a>
     <a href="/owners?show=site${acctQs ? '&' + esc(acctQs) : ''}" class="kpi block hover:border-brand-500/40 transition-colors">
       <p class="stat-label">On your website</p>
       <p class="kpi-value text-brand-400">${stats.onSite.toLocaleString()}</p>
       <p class="text-xs text-surface-500 mt-1">last 30 days &middot; view &rarr;</p>
     </a>
-    <a href="/owners?show=active${acctQs ? '&' + esc(acctQs) : ''}" class="kpi block hover:border-brand-500/40 transition-colors">
-      <p class="stat-label">Reactivated, 30 days</p>
-      <p class="kpi-value">${stats.newThisMonth.toLocaleString()}</p>
-      <p class="text-xs text-surface-500 mt-1">first signal in the last 30 days</p>
+    <a href="/owners?show=possible${acctQs ? '&' + esc(acctQs) : ''}" class="kpi block hover:border-brand-500/40 transition-colors">
+      <p class="stat-label">Possible</p>
+      <p class="kpi-value text-surface-300">${stats.possible.toLocaleString()}</p>
+      <p class="text-xs text-surface-500 mt-1">weaker signals, not pushed &middot; view &rarr;</p>
     </a>
   </div>
 
@@ -333,13 +333,15 @@
           <div class="min-w-0 flex-1">
             <div class="flex items-center justify-between gap-2">
               <span class="font-display font-semibold text-surface-50 truncate">${esc(h.name)}</span>
-              <span class="badge ${h.status.key === 'hot' || h.status.key === 'market' ? 'badge-success' : h.status.key === 'site' ? 'badge-hot' : 'badge-default'}">${esc(h.status.label)}</span>
+              <span class="badge ${h.status.key === 'hot' || h.status.key === 'market' ? 'badge-success' : h.status.key === 'site' ? 'badge-hot' : 'badge-default'}">${esc(h.status.label)}</span>${h.score ? `<span class="badge badge-default tabular-nums" title="Buyer score">${h.score}</span>` : ''}
             </div>
             <p class="text-xs text-surface-500 truncate">${esc(h.deal)}${h.soldAt ? ' &middot; sold ' + esc(h.soldAt) : ''}</p>
           </div>
         </div>
         <div class="mt-3 text-xs space-y-1">
           <p class="text-surface-300">Active ${esc(h.lastActive)}${h.reactivatedAt ? ' &middot; first signal ' + esc(h.reactivatedAt) : ''}</p>
+          ${h.topics.length ? `<p class="text-surface-400">Researching: <span class="text-surface-200">${esc(h.topics.join(', '))}</span>${h.intent ? ' &middot; ' + esc(h.intent) + ' intent' : ''}</p>` : ''}
+          ${h.lastPage ? `<p class="text-surface-500 truncate">Last page on your site: ${esc(h.lastPage)}</p>` : ''}
           ${h.phone ? `<p class="text-surface-200 tabular-nums">${esc(h.phone)}</p>` : ''}
           ${h.email ? `<p class="text-surface-400 truncate">${esc(h.email)}</p>` : ''}
         </div>
@@ -362,6 +364,7 @@
           <option value="market" ${filters.show === 'market' ? 'selected' : ''}>Shopping now</option>
           <option value="site" ${filters.show === 'site' ? 'selected' : ''}>On website (30 days)</option>
           <option value="active" ${filters.show === 'active' ? 'selected' : ''}>Any signal ever</option>
+          <option value="possible" ${filters.show === 'possible' ? 'selected' : ''}>Possible (weaker signal)</option>
           <option value="quiet" ${filters.show === 'quiet' ? 'selected' : ''}>No signal yet</option>
         </select>
       </div>
@@ -379,6 +382,7 @@
       <thead>
         <tr>
           <th>Customer</th>
+          <th>Score</th>
           <th>Status</th>
           <th>First signal</th>
           <th>Last active</th>
@@ -390,7 +394,7 @@
       </thead>
       <tbody>
         ${owners.length === 0 ? `
-        <tr><td colspan="8" class="text-center py-14 text-surface-400">${stats.total ? 'No customers match these filters' : 'No sold clients loaded yet' + (isAdmin ? ' &mdash; click Sync now' : '')}</td></tr>
+        <tr><td colspan="9" class="text-center py-14 text-surface-400">${stats.total ? 'No customers match these filters' : 'No sold clients loaded yet' + (isAdmin ? ' &mdash; click Sync now' : '')}</td></tr>
         ` : owners.map(v => `
         <tr>
           <td>
@@ -402,7 +406,8 @@
               </div>
             </div>
           </td>
-          <td class="whitespace-nowrap"><span class="badge ${v.status.key === 'hot' || v.status.key === 'market' ? 'badge-success' : v.status.key === 'site' ? 'badge-hot' : 'badge-default'}">${esc(v.status.label)}</span></td>
+          <td class="whitespace-nowrap tabular-nums font-display font-semibold ${v.score >= 60 ? 'text-emerald-400' : v.score >= 30 ? 'text-brand-300' : 'text-surface-500'}">${v.score || '&mdash;'}</td>
+          <td><span class="badge ${v.status.key === 'hot' || v.status.key === 'market' ? 'badge-success' : v.status.key === 'site' ? 'badge-hot' : 'badge-default'}">${esc(v.status.label)}</span>${v.topics.length ? `<div class="text-xs text-surface-400 mt-1 max-w-[220px]">${esc(v.topics.join(', '))}${v.intent ? ' &middot; ' + esc(v.intent) : ''}</div>` : ''}</td>
           <td class="whitespace-nowrap text-surface-300">${esc(v.reactivatedAt) || '<span class="text-surface-600">&mdash;</span>'}</td>
           <td class="whitespace-nowrap text-surface-300">${esc(v.lastActive) || '<span class="text-surface-600">&mdash;</span>'}</td>
           <td class="text-sm">
@@ -427,7 +432,7 @@
   </div>` : ''}
 
   <p class="text-xs text-surface-500 leading-relaxed">
-    <b class="text-surface-400">Shopping now</b> means the customer is in today's in-market shopper audience. <b class="text-surface-400">On your website</b> means your visitor pixel identified them on your site in the last 30 days.
+    <b class="text-surface-400">Shopping now</b> means the customer is in a high-intent in-market audience today, matched on their email or phone. <b class="text-surface-400">On your website</b> means your visitor pixel identified them (by email or phone) on your site in the last 30 days. <b class="text-surface-400">Possible</b> means a weaker signal: medium intent, or a match only on name + ZIP or someone at the same home address. Possible clients are never pushed to your CRM. <b class="text-surface-400">Score</b> (0&ndash;100) ranks how likely they are to buy: high intent, several topics, a vehicle page on your site and recent activity all raise it.
     Website visits in the first 14 days after a sale and in-market data in the first 60 days are ignored, so a new delivery doesn't show as shopping.
     The first in-market date is the day tracking first saw them, not necessarily the day they started shopping.
     Contact these customers only through channels they have agreed to, and follow privacy, email (CAN-SPAM) and calling/texting (TCPA) rules.

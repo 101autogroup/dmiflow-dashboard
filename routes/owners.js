@@ -64,6 +64,7 @@ function statusOf(o) {
   if (o.inMarketNow && o.onWebsite30d) return { key: 'hot', label: 'In market + on your site' };
   if (o.inMarketNow) return { key: 'market', label: 'Shopping now' };
   if (o.onWebsite30d) return { key: 'site', label: 'On your website' };
+  if (o.possibleNow) return { key: 'possible', label: 'Possible' };
   if (o.reactivatedAt) return { key: 'past', label: 'Was active' };
   return { key: 'quiet', label: 'Quiet' };
 }
@@ -93,6 +94,9 @@ function toRow(o) {
     lastPage: lastWeb ? lastWeb.lastPage || '' : '',
     websiteVisits: website.reduce((n, s) => n + (s.visits || 0), 0),
     doNotContact: !!o.doNotContact,
+    score: o.score || 0,
+    topics: o.topics || [],
+    intent: (o.signals || []).some(x => x.type === 'in_market' && x.active && x.tier !== 'medium' && owners.isStrong(x)) ? 'High' : (o.signals || []).some(x => x.type === 'in_market' && x.active) ? 'Medium' : '',
     purchases: (o.purchases || []).length,
     imported: o.source === 'import'
   };
@@ -108,7 +112,8 @@ function buildFilter(accountId, q) {
   if (q.show === 'market') f.inMarketNow = true;
   else if (q.show === 'site') f.onWebsite30d = true;
   else if (q.show === 'active') f.reactivatedAt = { $ne: null };
-  else if (q.show === 'quiet') f.reactivatedAt = null;
+  else if (q.show === 'quiet') { f.reactivatedAt = null; f.possibleNow = { $ne: true }; }
+  else if (q.show === 'possible') f.possibleNow = true;
   if (q.search) {
     const rx = new RegExp(escapeRegex(String(q.search).trim()), 'i');
     f.$or = [{ firstName: rx }, { lastName: rx }, { email: rx }, { phone: rx }, { deal: rx }, { salesperson: rx }, { dealership: rx }, { otherEmails: rx }, { 'enriched.emails': rx }];
@@ -133,14 +138,14 @@ router.get('/', requireAuth, async (req, res) => {
   try {
     const { me, account, accounts } = await resolveAccount(req);
     const isAdmin = me && me.role === 'admin';
-    const filters = { search: req.query.search || '', show: ['market', 'site', 'active', 'quiet'].includes(req.query.show) ? req.query.show : '' };
+    const filters = { search: req.query.search || '', show: ['market', 'site', 'active', 'quiet', 'possible'].includes(req.query.show) ? req.query.show : '' };
     if (!account) {
       return res.render('owners/index', { title: 'Buyer Radar', esc, notSetUp: true, isAdmin, accounts: [], filters, isDemo: false, demoInfo: null });
     }
     const page = Math.max(1, parseInt(req.query.page) || 1);
     const base = { accountId: account._id };
     const monthAgo = new Date(Date.now() - 30 * DAY);
-    const [total, matching, inMarket, onSite, newThisMonth, enrichedFound, list, recent] = await Promise.all([
+    const [total, matching, inMarket, onSite, newThisMonth, enrichedFound, list, recent, possible] = await Promise.all([
       Owner.countDocuments(base),
       Owner.countDocuments(buildFilter(account._id, filters)),
       Owner.countDocuments({ ...base, inMarketNow: true }),
@@ -148,8 +153,9 @@ router.get('/', requireAuth, async (req, res) => {
       Owner.countDocuments({ ...base, reactivatedAt: { $gte: monthAgo } }),
       Owner.countDocuments({ ...base, enrichStatus: 'found' }),
       Owner.find(buildFilter(account._id, filters))
-        .sort({ lastActiveAt: -1, soldAt: -1 }).skip((page - 1) * PAGE_SIZE).limit(PAGE_SIZE).lean(),
-      Owner.find({ ...base, lastActiveAt: { $ne: null } }).sort({ lastActiveAt: -1 }).limit(6).lean()
+        .sort({ score: -1, lastActiveAt: -1, possibleLastAt: -1, soldAt: -1 }).skip((page - 1) * PAGE_SIZE).limit(PAGE_SIZE).lean(),
+      Owner.find({ ...base, $or: [{ inMarketNow: true }, { onWebsite30d: true }] }).sort({ score: -1, lastActiveAt: -1 }).limit(6).lean(),
+      Owner.countDocuments({ ...base, possibleNow: true })
     ]);
 
     const isDemo = demo.isDemo(account) && !isAdmin;
@@ -181,7 +187,7 @@ router.get('/', requireAuth, async (req, res) => {
       owners: list.map(rowFn),
       recent: recent.map(rowFn),
       isDemo, demoInfo,
-      stats: { total, inMarket, onSite, newThisMonth, enrichedFound },
+      stats: { total, inMarket, onSite, newThisMonth, enrichedFound, possible },
       sync: syncInfo(account),
       hasAudience: !!(account.owners && account.owners.audienceId),
       hasPixel: !!account.assignedPixelId,
@@ -209,7 +215,11 @@ router.get('/person/:id', requireAuth, async (req, res) => {
         active: s.active,
         visits: s.visits || 0,
         lastPage: s.lastPage || '',
-        matchedOn: s.matchedOn || ''
+        matchedOn: s.matchedOn || '',
+        topic: s.topic || '',
+        tier: s.type === 'in_market' ? (s.tier === 'medium' ? 'Medium intent' : 'High intent') : '',
+        strong: owners.isStrong(s),
+        counts: owners.qualifies(s)
       }));
     if (demo.isDemo(account) && me.role !== 'admin') {
       for (const k of ['email', 'phone', 'address', 'city', 'state', 'zip']) o[k] = '';
@@ -237,13 +247,13 @@ router.get('/export.csv', requireAuth, async (req, res) => {
     const { me, account } = await resolveAccount(req);
     if (!account) return res.redirect('/owners');
     if (demo.isDemo(account) && me.role !== 'admin') return res.redirect('/owners');
-    const list = await Owner.find(buildFilter(account._id, req.query)).sort({ lastActiveAt: -1, soldAt: -1 }).limit(20000).lean();
-    const cols = ['First Name', 'Last Name', 'Deal', 'Stage', 'Sold Date', 'Status', 'Reactivated', 'Last Active', 'Email', 'Other Emails', 'Phone', 'Other Phones', 'Address', 'City', 'State', 'ZIP', 'Website Visits', 'Last Page', 'Salesperson', 'Dealership', 'Purchases', 'Do Not Contact', 'Notes', 'Source'];
+    const list = await Owner.find(buildFilter(account._id, req.query)).sort({ score: -1, lastActiveAt: -1, soldAt: -1 }).limit(20000).lean();
+    const cols = ['First Name', 'Last Name', 'Deal', 'Stage', 'Sold Date', 'Status', 'Buyer Score', 'Intent', 'Researching', 'Reactivated', 'Last Active', 'Email', 'Other Emails', 'Phone', 'Other Phones', 'Address', 'City', 'State', 'ZIP', 'Website Visits', 'Last Page', 'Salesperson', 'Dealership', 'Purchases', 'Do Not Contact', 'Notes', 'Source'];
     const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
     const lines = [cols.map(q).join(',')];
     for (const o of list) {
       const r = toRow(o), en = o.enriched || {};
-      lines.push([o.firstName, o.lastName, o.deal, o.stage, r.soldAt, r.status.label, r.reactivatedAt, o.lastActiveAt ? fmtDate(o.lastActiveAt) : '',
+      lines.push([o.firstName, o.lastName, o.deal, o.stage, r.soldAt, r.status.label, r.score, r.intent, r.topics.join('; '), r.reactivatedAt, o.lastActiveAt ? fmtDate(o.lastActiveAt) : '',
         o.email, [...(o.otherEmails || []), ...(en.emails || [])].filter((e, i, a) => e !== (o.email || '').toLowerCase() && a.indexOf(e) === i).join('; '), fmtPhone(o.phone),
         [...(o.otherPhones || []), ...(en.phones || [])].map(fmtPhone).filter((p, i, a) => p !== fmtPhone(o.phone) && a.indexOf(p) === i).join('; '),
         en.address || o.address, en.city || o.city, en.state || o.state, en.zip || o.zip, r.websiteVisits, r.lastPage,
@@ -297,6 +307,12 @@ router.post('/settings', requireAdmin, async (req, res) => {
       soldStageName: String(req.body.soldStageName || '').trim(),
       audienceId: String(req.body.audienceId || '').trim(),
       audienceName: String(req.body.audienceName || '').trim(),
+      audiences: [].concat(req.body.audId || []).map((id, i) => ({
+        id: String(id || '').trim(),
+        name: String([].concat(req.body.audName || [])[i] || '').trim(),
+        topic: String([].concat(req.body.audTopic || [])[i] || '').trim() || 'Car shopping',
+        tier: [].concat(req.body.audTier || [])[i] === 'medium' ? 'medium' : 'high'
+      })).filter(a => a.id),
       ghlPush: pushOn,
       reactivePipelineName: String(req.body.reactivePipelineName || 'Re-Active Clients').trim(),
       reactiveTag: String(req.body.reactiveTag || 'RE-ACTIVE CLIENT').trim(),

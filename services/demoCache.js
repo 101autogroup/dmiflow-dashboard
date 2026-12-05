@@ -119,7 +119,8 @@ async function matchOwners(user) {
     if (matched) {
       inMarket++;
       const best = keys.sort((a, b) => mk.keyRank(a) - mk.keyRank(b))[0];
-      const sig = { type: 'in_market', source: SOURCE, firstAt: i >= 0 ? sigs[i].firstAt : now, lastAt: now, active: true, matchedOn: mk.describeKey(best) || 'audience' };
+      const sig = { type: 'in_market', source: SOURCE, firstAt: i >= 0 ? sigs[i].firstAt : now, lastAt: now, active: true, matchedOn: mk.describeKey(best) || 'audience',
+        topic: 'Car shopping', tier: 'high', strong: mk.keyRank(best) <= 1 };
       if (i >= 0) sigs[i] = sig; else sigs.push(sig);
     } else if (i >= 0 && sigs[i].active) {
       sigs[i] = { ...sigs[i], active: false };

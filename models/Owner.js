@@ -23,7 +23,14 @@ const signalSchema = new mongoose.Schema({
   active: { type: Boolean, default: true },
   visits: Number,
   lastPage: String,
-  matchedOn: String
+  matchedOn: String,
+  // in_market: what the audience is about and how strong its intent is
+  topic: String,
+  tier: String,        // high | medium (missing = legacy single audience, treated as high)
+  // matched on email or phone (true) vs name + ZIP or household address (false)
+  strong: Boolean,
+  // from an audience that is no longer configured: kept for history, never counts
+  retired: Boolean
 }, { _id: false });
 
 const ownerSchema = new mongoose.Schema({
@@ -80,6 +87,11 @@ const ownerSchema = new mongoose.Schema({
   lastActiveAt: { type: Date, index: true },  // most recent signal
   inMarketNow: { type: Boolean, default: false },
   onWebsite30d: { type: Boolean, default: false },
+  // weaker signals (medium intent, or matched only on name + ZIP / household): shown, never pushed
+  possibleNow: { type: Boolean, default: false, index: true },
+  possibleLastAt: Date,
+  topics: { type: [String], default: [] },   // topics of active in-market signals
+  score: { type: Number, default: 0, index: true }, // 0-100 buyer score
 
   // Pushed to the account's GHL as a re-active client (tag + note + opportunity), once
   ghlPushedAt: { type: Date, index: true },

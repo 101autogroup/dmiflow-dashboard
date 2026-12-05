@@ -64,7 +64,27 @@
       <input type="text" name="audienceId" value="${esc(selected.audienceId)}" class="input font-mono" placeholder="AudienceLab audience ID">
       <p class="text-xs text-surface-500 mt-1">${audienceError ? 'Could not list audiences: ' + esc(audienceError) : 'Add AUDIENCELAB_API_KEY to pick from a list.'}</p>`}
       <input type="hidden" name="audienceName" id="audName" value="${esc(selected.audienceName)}">
-      <p class="text-xs text-surface-500 mt-1">Pick an audience that refreshes automatically, so "shopping now" stays current.</p>
+      <p class="text-xs text-surface-500 mt-1">Pick an audience that refreshes automatically, so "shopping now" stays current. Ignored when intent audiences are set below.</p>
+    </div>
+    <div>
+      <label class="label">Intent audiences (recommended)</label>
+      <p class="text-xs text-surface-500 mb-2">Each audience is checked every day. <b>High</b> audiences matched on email or phone make a client <b>Shopping now</b> and can be pushed to GHL. <b>Medium</b> audiences, and any match on name + ZIP or household only, show as <b>Possible</b>: visible here, never pushed. The topic is shown on the client (e.g. Leases, New cars, Trade-in).</p>
+      <div class="space-y-2">
+      ${[0,1,2,3,4,5,6,7].map(i => { const a = (selected.audiences || [])[i] || {}; return `
+        <div class="grid grid-cols-12 gap-2">
+          ${audiences.length ? `
+          <select name="audId" class="input col-span-6 py-2 text-sm" onchange="this.parentNode.querySelector('[name=audName]').value = this.options[this.selectedIndex].dataset.name || ''">
+            <option value="" data-name="">&mdash;</option>
+            ${audiences.map(x => `<option value="${esc(x.id)}" data-name="${esc(x.name)}" ${x.id === a.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}
+          </select>` : `<input type="text" name="audId" value="${esc(a.id || '')}" class="input col-span-6 py-2 text-sm font-mono" placeholder="Audience ID">`}
+          <input type="hidden" name="audName" value="${esc(a.name || '')}">
+          <input type="text" name="audTopic" value="${esc(a.topic || '')}" class="input col-span-4 py-2 text-sm" placeholder="Topic (e.g. Leases)">
+          <select name="audTier" class="input col-span-2 py-2 text-sm">
+            <option value="high" ${a.tier !== 'medium' ? 'selected' : ''}>High</option>
+            <option value="medium" ${a.tier === 'medium' ? 'selected' : ''}>Medium</option>
+          </select>
+        </div>`; }).join('')}
+      </div>
     </div>
     <p class="text-xs text-surface-500">Website visits come from this account's assigned pixel ${selected.pixel ? '(<span class="font-mono">' + esc(selected.pixel) + '</span>)' : '<span class="text-brand-300">(none assigned &mdash; set it on the Users page)</span>'}.</p>
     <div class="border-t border-surface-800 pt-4 space-y-4">

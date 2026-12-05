@@ -651,4 +651,4 @@ async function progress(user) {
   return { total, contactsLeft, enrichLeft, pushLeft };
 }
 
-module.exports = { runStep, progress, ownerKeys, lookup, visitorKeys, WEBSITE_GRACE_DAYS, IN_MARKET_GRACE_DAYS };
+module.exports = { runStep, progress, rollup, ownerKeys, lookup, visitorKeys, WEBSITE_GRACE_DAYS, IN_MARKET_GRACE_DAYS };

@@ -4,6 +4,8 @@ const User = require('../models/User');
 const demo = require('../services/demo');
 const owners = require('../services/owners');
 const ownerImport = require('../services/ownerImport');
+const demoCache = require('../services/demoCache');
+const { requireAdmin } = require('../middleware/admin');
 
 function render(res, status, opts) {
   return res.status(status).render('demo/signup', {
@@ -88,12 +90,19 @@ router.post('/sync-step', express.json(), requireDemo, async (req, res) => {
   try {
     const u = req.demoUser;
     const r = await owners.runStep(u, Date.now() + 20000);
+    let cache = null;
+    if (r.done && !r.error) {
+      // the normal run has refreshed contact details; now the shared in-market check
+      cache = await demoCache.matchOwners(u);
+      await owners.rollup(u);
+    }
     const p = await owners.progress(u);
     const s = u.ownersSync || {};
     res.json({
       ok: !r.error, done: r.done, phase: r.phase,
       enrichLeft: p.enrichLeft,
       audience: s.audienceTotalPages ? { page: s.audiencePage, pages: s.audienceTotalPages } : null,
+      inMarket: cache ? cache.inMarket : null,
       error: r.error ? 'Matching stopped. Try again in a minute.' : ''
     });
   } catch (err) {
@@ -110,6 +119,28 @@ router.post('/clear', requireDemo, async (req, res) => {
   } catch (err) {
     console.error('Demo clear error:', err);
     res.redirect('/owners');
+  }
+});
+
+// Admin: fill or refresh the shared demo cache now (the daily cron also does this)
+router.get('/cache', requireAdmin, async (req, res) => {
+  const s = await demoCache.state();
+  res.type('html').send(`<!doctype html><title>Demo cache</title><body style="font-family:system-ui;background:#0A0D12;color:#EEF2F7;padding:40px">
+<h2>Buyer Radar demo cache</h2>
+<p>Audience: ${demoCache.audienceId() || '<b style="color:#f66">DEMO_AUDIENCE_ID not set</b>'}</p>
+<p id="st">${s ? (s.completedAt ? 'Last full refresh ' + new Date(s.completedAt).toLocaleString('en-US', { timeZone: 'America/Los_Angeles' }) + ', ' + (s.records || 0).toLocaleString() + ' shoppers' : 'Never completed') + (s.lastError ? ' &middot; last error: ' + s.lastError.replace(/</g, '&lt;') : '') : 'Never run'}</p>
+<button id="go" style="padding:12px 20px;font-size:16px">Refresh now</button><pre id="log"></pre>
+<script>
+document.getElementById('go').onclick=function(){var b=this;b.disabled=true;(function loop(){fetch('/demo/cache-step',{method:'POST',credentials:'same-origin'}).then(function(r){return r.json()}).then(function(r){document.getElementById('log').textContent=r.message;if(r.done){b.textContent='Done';}else loop();}).catch(function(e){document.getElementById('log').textContent='Stopped: '+e.message;b.disabled=false;});})();};
+</script></body>`);
+});
+
+router.post('/cache-step', requireAdmin, async (req, res) => {
+  try {
+    const message = await demoCache.refresh(Date.now() + 25000);
+    res.json({ ok: true, message, done: !/^demo cache page/.test(message) });
+  } catch (err) {
+    res.status(500).json({ ok: false, message: err.message, done: true });
   }
 });
 

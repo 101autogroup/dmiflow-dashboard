@@ -139,8 +139,9 @@ async function createDemo({ name, email, password, dealership, dealershipType, p
     provisionedBy: 'demo',
     owners: {
       enabled: true,
-      audienceId: process.env.DEMO_AUDIENCE_ID || '',
-      audienceName: 'Demo in-market audience',
+      // matched against the shared daily cache (services/demoCache.js), not paged per account
+      audienceId: '',
+      audienceName: '',
       ghlPush: false
     },
     demo: {

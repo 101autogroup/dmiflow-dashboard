@@ -10,6 +10,7 @@ const al = require('../services/audiencelabApi');
 const ghl = require('../services/ghl');
 const ownerImport = require('../services/ownerImport');
 const demo = require('../services/demo');
+const demoCache = require('../services/demoCache');
 
 const PAGE_SIZE = 50;
 const DAY = 86400000;
@@ -158,7 +159,7 @@ router.get('/', requireAuth, async (req, res) => {
       expires: fmtDate(account.demo.expiresAt),
       running: !!(account.ownersSync && account.ownersSync.phase && account.ownersSync.phase !== 'idle'),
       lastRun: account.ownersSync && account.ownersSync.lastCompletedAt ? fmtDate(account.ownersSync.lastCompletedAt, true) : '',
-      hasAudience: !!(account.owners && account.owners.audienceId),
+      hasAudience: await demoCache.ready(),
       welcome: req.query.welcome === '1',
       cleared: req.query.cleared === '1'
     } : null;
@@ -355,6 +356,8 @@ router.get('/cron', async (req, res) => {
   try {
     const purged = await demo.purgeExpired();
     if (purged) results.push({ account: 'expired demos', deleted: purged });
+    // Shared in-market cache for demos: at most 2 minutes per cron call
+    results.push({ account: 'demo cache', status: await demoCache.refresh(Math.min(deadline - 60000, Date.now() + 120000)) });
     // Demo accounts run from the dealer's browser, not the daily cron (data cost)
     const accounts = await User.find({ 'owners.enabled': true, 'demo.isDemo': { $ne: true } });
     for (const u of accounts) {

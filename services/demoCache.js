@@ -1,0 +1,123 @@
+/**
+ * Shared in-market cache for demo accounts.
+ *
+ * Instead of every demo paging through the whole in-market audience (slow, and
+ * each read counts against AudienceLab's monthly contact limit), the daily cron
+ * reads DEMO_AUDIENCE_ID once and stores only its match keys here. A demo's
+ * customers are then checked against this collection instantly.
+ *
+ * Keys are the same ones the normal Buyer Radar run uses (services/matchKeys.js),
+ * so a demo match means the same thing as a client match.
+ */
+const mongoose = require('mongoose');
+const al = require('./audiencelabApi');
+const mk = require('./matchKeys');
+const Owner = require('../models/Owner');
+
+const DAY = 86400000;
+const IN_MARKET_GRACE_DAYS = 60; // same rule as services/owners.js
+const SOURCE = 'demo-cache';
+
+const keySchema = new mongoose.Schema({ k: { type: String, index: true }, r: String }, { versionKey: false });
+const AudienceKey = mongoose.models.DemoAudienceKey || mongoose.model('DemoAudienceKey', keySchema, 'demo_audience_keys');
+
+const stateSchema = new mongoose.Schema({
+  _id: String,
+  audienceId: String,
+  runId: String,
+  page: { type: Number, default: 0 },
+  totalPages: { type: Number, default: 0 },
+  records: { type: Number, default: 0 },
+  startedAt: Date,
+  completedAt: Date,      // last full pass
+  completedRunId: String, // keys of this run are the live cache
+  lastError: String
+}, { versionKey: false });
+const CacheState = mongoose.models.DemoCacheState || mongoose.model('DemoCacheState', stateSchema, 'demo_cache_state');
+
+function audienceId() { return process.env.DEMO_AUDIENCE_ID || ''; }
+
+async function state() {
+  return (await CacheState.findById('demo').lean()) || null;
+}
+
+/** True once at least one full pass of the demo audience is stored. */
+async function ready() {
+  const s = await state();
+  return !!(s && s.completedRunId && s.audienceId === audienceId());
+}
+
+/**
+ * Read the demo audience into the cache until `deadline`. Resumable across
+ * calls; one full pass per day. Returns a short status string.
+ */
+async function refresh(deadline) {
+  const id = audienceId();
+  if (!id || !al.configured()) return 'demo cache skipped (no DEMO_AUDIENCE_ID or AudienceLab key)';
+  let s = await state();
+  const fresh = s && s.audienceId === id && s.completedAt && Date.now() - new Date(s.completedAt) < 20 * 3600000 && (!s.runId || s.runId === s.completedRunId);
+  if (fresh) return 'demo cache already fresh';
+  if (!s || s.audienceId !== id || !s.runId || s.runId === s.completedRunId) {
+    s = { _id: 'demo', audienceId: id, runId: 'r' + Date.now(), page: 0, totalPages: 0, records: 0, startedAt: new Date(), completedAt: s && s.audienceId === id ? s.completedAt : null, completedRunId: s && s.audienceId === id ? s.completedRunId : null, lastError: '' };
+    await CacheState.replaceOne({ _id: 'demo' }, s, { upsert: true });
+  }
+  try {
+    while (Date.now() < deadline) {
+      const r = await al.audiencePage(id, s.page + 1);
+      const docs = [];
+      for (const rec of r.records) for (const k of mk.keysFromRecord(rec)) docs.push({ k, r: s.runId });
+      if (docs.length) await AudienceKey.insertMany(docs, { ordered: false });
+      s.page += 1; s.totalPages = r.totalPages; s.records = r.total;
+      const finished = !r.records.length || !r.totalPages || s.page >= r.totalPages;
+      if (finished) {
+        await AudienceKey.deleteMany({ r: { $ne: s.runId } });
+        await CacheState.updateOne({ _id: 'demo' }, { $set: { page: s.page, totalPages: s.totalPages, records: s.records, completedAt: new Date(), completedRunId: s.runId, lastError: '' } });
+        return `demo cache refreshed: ${s.records.toLocaleString()} in-market shoppers`;
+      }
+      await CacheState.updateOne({ _id: 'demo' }, { $set: { page: s.page, totalPages: s.totalPages, records: s.records } });
+    }
+    return `demo cache page ${s.page}/${s.totalPages}`;
+  } catch (e) {
+    await CacheState.updateOne({ _id: 'demo' }, { $set: { lastError: e.message.slice(0, 300) } });
+    return 'demo cache error: ' + e.message.slice(0, 120);
+  }
+}
+
+/**
+ * Check a demo account's uploaded customers against the cache and record
+ * in-market signals. The caller runs the normal rollup afterwards.
+ */
+async function matchOwners(user) {
+  const s = await state();
+  if (!s || !s.completedRunId) return { checked: 0, inMarket: 0, ready: false };
+  const { ownerKeys } = require('./owners');
+  const owners = await Owner.find({ accountId: user._id, sample: { $ne: true } })
+    .select('_id soldAt firstName lastName email phone address zip otherEmails otherPhones enriched signals').lean();
+  const keysOf = new Map(owners.map(o => [String(o._id), ownerKeys(o)]));
+  const all = [...new Set([].concat(...keysOf.values()))];
+  const hit = new Set();
+  for (let i = 0; i < all.length; i += 2000) {
+    (await AudienceKey.find({ r: s.completedRunId, k: { $in: all.slice(i, i + 2000) } }).select('k').lean()).forEach(d => hit.add(d.k));
+  }
+  const now = new Date();
+  let inMarket = 0;
+  for (const o of owners) {
+    const keys = keysOf.get(String(o._id)).filter(k => hit.has(k));
+    const graceEnd = o.soldAt ? new Date(o.soldAt).getTime() + IN_MARKET_GRACE_DAYS * DAY : 0;
+    const matched = keys.length > 0 && Date.now() > graceEnd;
+    const sigs = (o.signals || []).slice();
+    const i = sigs.findIndex(x => x.type === 'in_market' && x.source === SOURCE);
+    if (matched) {
+      inMarket++;
+      const best = keys.sort((a, b) => mk.keyRank(a) - mk.keyRank(b))[0];
+      const sig = { type: 'in_market', source: SOURCE, firstAt: i >= 0 ? sigs[i].firstAt : now, lastAt: now, active: true, matchedOn: mk.describeKey(best) || 'audience' };
+      if (i >= 0) sigs[i] = sig; else sigs.push(sig);
+    } else if (i >= 0 && sigs[i].active) {
+      sigs[i] = { ...sigs[i], active: false };
+    } else continue;
+    await Owner.updateOne({ _id: o._id }, { $set: { signals: sigs } });
+  }
+  return { checked: owners.length, inMarket, ready: true };
+}
+
+module.exports = { refresh, ready, matchOwners, state, audienceId };

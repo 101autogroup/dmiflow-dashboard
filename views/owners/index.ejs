@@ -132,7 +132,7 @@
             fill.style.width = (r.done ? 100 : pct) + '%';
             log.textContent = (LABELS[r.phase] || 'Working') + (r.phase === 'enrich' && r.enrichLeft ? ' (' + r.enrichLeft + ' left)' : '') + (r.audience && r.phase === 'audience' ? ' (page ' + r.audience.page + ' of ' + r.audience.pages + ')' : '') + '... keep this tab open.';
             if (r.error) { log.textContent = r.error; run.disabled = false; run.textContent = 'Continue checking'; return; }
-            if (r.done) { log.textContent = 'Done. Loading your results...'; setTimeout(function () { location.href = '/owners'; }, 900); }
+            if (r.done) { log.textContent = 'Done' + (r.inMarket != null ? ': ' + r.inMarket + ' of your customers are shopping right now' : '') + '. Loading your results...'; setTimeout(function () { location.href = '/owners'; }, 900); }
             else loop();
           })
           .catch(function () { log.textContent = 'Connection lost. Press Continue checking.'; run.disabled = false; run.textContent = 'Continue checking'; });

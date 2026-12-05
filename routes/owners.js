@@ -160,6 +160,8 @@ router.get('/', requireAuth, async (req, res) => {
       running: !!(account.ownersSync && account.ownersSync.phase && account.ownersSync.phase !== 'idle'),
       lastRun: account.ownersSync && account.ownersSync.lastCompletedAt ? fmtDate(account.ownersSync.lastCompletedAt, true) : '',
       hasAudience: await demoCache.ready(),
+      result: account.demo.lastResult && account.demo.lastResult.at ? account.demo.lastResult : null,
+      justDone: req.query.done === '1',
       welcome: req.query.welcome === '1',
       cleared: req.query.cleared === '1'
     } : null;
@@ -358,6 +360,19 @@ router.get('/cron', async (req, res) => {
     if (purged) results.push({ account: 'expired demos', deleted: purged });
     // Shared in-market cache for demos: at most 2 minutes per cron call
     results.push({ account: 'demo cache', status: await demoCache.refresh(Math.min(deadline - 60000, Date.now() + 120000)) });
+    // Demo scans the dealer left before they finished (or that waited for the cache)
+    const pendingDemos = await User.find({ 'demo.isDemo': true, 'demo.uploadedAt': { $ne: null }, 'demo.lastResult.at': null });
+    for (const u of pendingDemos) {
+      if (Date.now() > deadline - 30000) break;
+      let r = { done: false };
+      while (!r.done && Date.now() < deadline - 30000) r = await owners.runStep(u, Math.min(deadline - 30000, Date.now() + 60000));
+      if (r.done && !r.error) {
+        const m = await demoCache.matchOwners(u);
+        await owners.rollup(u);
+        if (m.ready) await demo.finishScan(u, m);
+      }
+      results.push({ account: 'demo ' + u.email, done: r.done });
+    }
     // Demo accounts run from the dealer's browser, not the daily cron (data cost)
     const accounts = await User.find({ 'owners.enabled': true, 'demo.isDemo': { $ne: true } });
     for (const u of accounts) {

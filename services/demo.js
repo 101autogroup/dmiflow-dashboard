@@ -19,6 +19,8 @@ const DAY = 86400000;
 const DEMO_DAYS = Number(process.env.DEMO_DAYS) || 7;
 const MAX_UPLOAD = 100;
 const MAX_PER_IP_PER_DAY = 3;
+const RESULTS_WEBHOOK = process.env.DEMO_RESULTS_WEBHOOK || 'https://hook.us2.make.com/avliopuyn2964os2r5r7a76qna3z5ml1';
+const APP_URL = process.env.PUBLIC_BASE_URL || 'https://my.emilytix.com';
 const LEAD_WEBHOOK = process.env.DEMO_LEAD_WEBHOOK || 'https://hook.us2.make.com/njfqxfy4o7p53w1eqg6524hzai8h3f1p';
 
 // Free and personal mailboxes: a demo needs a dealership email
@@ -159,10 +161,60 @@ async function createDemo({ name, email, password, dealership, dealershipType, p
   return { user };
 }
 
+// ---------------------------------------------------------------- scan results
+
+function resultsEmail(user, r) {
+  const esc = v => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const first = esc(String(user.name || '').split(' ')[0] || 'there');
+  const pct = r.checked ? Math.round(100 * r.inMarket / r.checked) : 0;
+  const link = APP_URL + '/owners?show=market';
+  const html = `<div style="font-family:Arial,Helvetica,sans-serif;background:#0A0D12;padding:32px 16px">
+  <div style="max-width:560px;margin:0 auto;background:#141A23;border:1px solid #2A3340;border-radius:16px;padding:32px;color:#EEF2F7">
+    <p style="margin:0 0 6px;font-size:12px;letter-spacing:2px;text-transform:uppercase;color:#FF8A2B;font-weight:bold">Buyer Radar results</p>
+    <h1 style="margin:0 0 16px;font-size:26px;line-height:1.25">${r.inMarket} of your ${r.checked} customers are shopping for a car right now.</h1>
+    <p style="margin:0 0 20px;color:#909DAD;font-size:15px;line-height:1.6">Hi ${first}, we finished checking the sold customers you uploaded for ${esc(user.demo.dealership)}. ${r.inMarket ? `That's ${pct}% of your list showing in-market signals today. Every one of them already knows your store.` : 'None of them are showing in-market signals today. Buyer Radar checks every day, so this changes as customers start shopping.'}</p>
+    <table role="presentation" style="width:100%;border-collapse:collapse;margin:0 0 24px"><tr>
+      <td style="background:#0E131A;border-radius:12px;padding:16px;text-align:center"><div style="font-size:30px;font-weight:bold;color:#2FE08A">${r.inMarket}</div><div style="font-size:12px;color:#909DAD">shopping now</div></td>
+      <td style="width:12px"></td>
+      <td style="background:#0E131A;border-radius:12px;padding:16px;text-align:center"><div style="font-size:30px;font-weight:bold">${r.checked}</div><div style="font-size:12px;color:#909DAD">customers checked</div></td>
+    </tr></table>
+    <a href="${link}" style="display:inline-block;background:#FF8A2B;color:#1a0d02;text-decoration:none;font-weight:bold;padding:14px 22px;border-radius:10px">See who's shopping</a>
+    <p style="margin:24px 0 0;color:#586675;font-size:12px;line-height:1.6">Your demo ends ${esc(new Date(user.demo.expiresAt).toLocaleDateString('en-US', { timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric' }))}, and your uploaded customers are deleted when you log out. Buyer Radar is $1,295/mo, month-to-month: <a href="https://www.emilytix.com/#pricing" style="color:#FFB16A">see plans</a> or reply to this email.</p>
+  </div></div>`;
+  const text = `${r.inMarket} of your ${r.checked} customers are shopping for a car right now.\n\nSee who: ${link}\n\nBuyer Radar is $1,295/mo, month-to-month: https://www.emilytix.com/#pricing`;
+  return { subject: `${r.inMarket} of your customers are shopping right now - Buyer Radar`, html, text };
+}
+
+/** Save the scan result and email the dealer (once per upload) plus an alert to the team. */
+async function finishScan(user, r) {
+  const onSite = await Owner.countDocuments({ accountId: user._id, sample: { $ne: true }, onWebsite30d: true });
+  const result = { checked: r.checked, inMarket: r.inMarket, onSite, at: new Date() };
+  const first = !user.demo.notifiedAt || (user.demo.uploadedAt && user.demo.notifiedAt < user.demo.uploadedAt);
+  user.demo.lastResult = result;
+  if (first) user.demo.notifiedAt = new Date();
+  user.markModified('demo');
+  await user.save();
+  if (!first) return result;
+  try {
+    const mail = resultsEmail(user, result);
+    await fetch(RESULTS_WEBHOOK, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(8000),
+      body: JSON.stringify({
+        to: user.email, ...mail,
+        alert_subject: `Demo results: ${user.demo.dealership} - ${result.inMarket} of ${result.checked} shopping now`,
+        alert_text: `${user.name} (${user.email}, ${user.demo.phone || 'no phone'}) at ${user.demo.dealership} (${user.demo.dealershipType || 'type not given'}) just got Buyer Radar demo results: ${result.inMarket} of ${result.checked} uploaded customers shopping now. Good time to call.`
+      })
+    });
+  } catch (e) {
+    console.error('Demo results webhook failed:', e.message);
+  }
+  return result;
+}
+
 /** The dealer's own uploaded customers (the sample batch stays). */
 async function deleteUploads(userId) {
   const r = await Owner.deleteMany({ accountId: userId, sample: { $ne: true } });
-  await User.updateOne({ _id: userId }, { $set: { 'ownersSync.phase': 'idle', 'ownersSync.audienceSeen': [], 'ownersSync.audienceHow': {}, 'demo.uploadedAt': null } });
+  await User.updateOne({ _id: userId }, { $set: { 'ownersSync.phase': 'idle', 'ownersSync.audienceSeen': [], 'ownersSync.audienceHow': {}, 'demo.uploadedAt': null, 'demo.lastResult': null } });
   return r.deletedCount || 0;
 }
 
@@ -180,4 +232,4 @@ async function uploadedCount(userId) {
   return Owner.countDocuments({ accountId: userId, sample: { $ne: true } });
 }
 
-module.exports = { createDemo, seedSamples, deleteUploads, purgeExpired, uploadedCount, isDemo, isWorkEmail, MAX_UPLOAD, DEMO_DAYS };
+module.exports = { finishScan, createDemo, seedSamples, deleteUploads, purgeExpired, uploadedCount, isDemo, isWorkEmail, MAX_UPLOAD, DEMO_DAYS };

@@ -94,7 +94,10 @@ const userSchema = new mongoose.Schema({
     dealership: { type: String, default: '' },
     dealershipType: { type: String, default: '' },
     phone: { type: String, default: '' },
-    uploadedAt: Date
+    uploadedAt: Date,
+    // last finished scan of the dealer's uploaded customers
+    lastResult: { checked: Number, inMarket: Number, onSite: Number, at: Date },
+    notifiedAt: Date
   },
   createdAt: {
     type: Date,

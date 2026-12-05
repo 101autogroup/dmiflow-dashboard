@@ -73,6 +73,7 @@ router.post('/upload', express.json({ limit: '2mb' }), requireDemo, async (req, 
     const result = await ownerImport.importSheets(u, sheets);
     if (!result.people) return res.status(400).json({ ok: false, error: 'No customer names found. The file needs a name column (Name, or First Name + Last Name).' });
     u.demo.uploadedAt = new Date();
+    u.demo.lastResult = null;
     u.markModified('demo');
     // start a fresh matching run for the new list
     if (u.ownersSync) u.ownersSync.phase = 'idle';
@@ -90,17 +91,20 @@ router.post('/sync-step', express.json(), requireDemo, async (req, res) => {
   try {
     const u = req.demoUser;
     const r = await owners.runStep(u, Date.now() + 20000);
-    let cache = null;
+    let cache = null, result = null;
     if (r.done && !r.error) {
       // the normal run has refreshed contact details; now the shared in-market check
       cache = await demoCache.matchOwners(u);
       await owners.rollup(u);
+      if (cache.ready) result = await demo.finishScan(u, cache);
     }
     const p = await owners.progress(u);
+    const total = await demo.uploadedCount(u._id);
     const s = u.ownersSync || {};
     res.json({
       ok: !r.error, done: r.done, phase: r.phase,
-      enrichLeft: p.enrichLeft,
+      enrichLeft: p.enrichLeft, total,
+      result, cacheReady: cache ? cache.ready : null,
       audience: s.audienceTotalPages ? { page: s.audiencePage, pages: s.audienceTotalPages } : null,
       inMarket: cache ? cache.inMarket : null,
       error: r.error ? 'Matching stopped. Try again in a minute.' : ''

@@ -10,6 +10,7 @@
  * so a demo match means the same thing as a client match.
  */
 const mongoose = require('mongoose');
+const crypto = require('crypto');
 const al = require('./audiencelabApi');
 const mk = require('./matchKeys');
 const Owner = require('../models/Owner');
@@ -17,6 +18,9 @@ const Owner = require('../models/Owner');
 const DAY = 86400000;
 const IN_MARKET_GRACE_DAYS = 60; // same rule as services/owners.js
 const SOURCE = 'demo-cache';
+
+// Only a one-way hash of each match key is stored, never a readable email or phone
+const h = k => crypto.createHash('sha256').update('emx|' + k).digest('base64').slice(0, 22);
 
 const keySchema = new mongoose.Schema({ k: { type: String, index: true }, r: String }, { versionKey: false });
 const AudienceKey = mongoose.models.DemoAudienceKey || mongoose.model('DemoAudienceKey', keySchema, 'demo_audience_keys');
@@ -68,7 +72,7 @@ async function refresh(deadline) {
     while (Date.now() < deadline) {
       const r = await al.audiencePage(id, s.page + 1);
       const docs = [];
-      for (const rec of r.records) for (const k of mk.keysFromRecord(rec)) docs.push({ k, r: s.runId });
+      for (const rec of r.records) for (const k of mk.keysFromRecord(rec)) docs.push({ k: h(k), r: s.runId });
       if (docs.length) await AudienceKey.insertMany(docs, { ordered: false });
       s.page += 1; s.totalPages = r.totalPages; s.records = r.total;
       const finished = !r.records.length || !r.totalPages || s.page >= r.totalPages;
@@ -98,9 +102,11 @@ async function matchOwners(user) {
     .select('_id soldAt firstName lastName email phone address zip otherEmails otherPhones enriched signals').lean();
   const keysOf = new Map(owners.map(o => [String(o._id), ownerKeys(o)]));
   const all = [...new Set([].concat(...keysOf.values()))];
+  const byHash = new Map(all.map(k => [h(k), k]));
+  const hashes = [...byHash.keys()];
   const hit = new Set();
-  for (let i = 0; i < all.length; i += 2000) {
-    (await AudienceKey.find({ r: s.completedRunId, k: { $in: all.slice(i, i + 2000) } }).select('k').lean()).forEach(d => hit.add(d.k));
+  for (let i = 0; i < hashes.length; i += 2000) {
+    (await AudienceKey.find({ r: s.completedRunId, k: { $in: hashes.slice(i, i + 2000) } }).select('k').lean()).forEach(d => hit.add(byHash.get(d.k)));
   }
   const now = new Date();
   let inMarket = 0;

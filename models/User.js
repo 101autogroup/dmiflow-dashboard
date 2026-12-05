@@ -79,6 +79,13 @@ const userSchema = new mongoose.Schema({
     pushFailed: { type: Number, default: 0 },
     notInGhl: { type: Number, default: 0 }
   },
+  // Accounts created automatically from onboarding (routes/provision.js)
+  company: { type: String, default: '', trim: true },
+  ghlContactId: { type: String, default: '', trim: true },
+  provisionedBy: { type: String, default: '' },
+  // One-time "set your password" link: sha256 of the token, and when it expires
+  setupTokenHash: { type: String, default: '' },
+  setupTokenExpires: Date,
   createdAt: {
     type: Date,
     default: Date.now

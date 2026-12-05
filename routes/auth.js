@@ -59,6 +59,50 @@ router.post('/login', requireGuest, async (req, res) => {
   }
 });
 
+// One-time "set your password" link from the welcome email (see routes/provision.js)
+const { findByToken, clearSetupLink } = require('../services/setupLinks');
+
+function renderSetPassword(res, status, opts) {
+  return res.status(status).render('auth/set-password', {
+    title: 'Set your password', error: null, invalid: false, email: '', token: '', ...opts
+  });
+}
+
+router.get('/set-password/:token', async (req, res) => {
+  try {
+    const user = await findByToken(User, req.params.token);
+    if (!user) return renderSetPassword(res, 410, { invalid: true });
+    return renderSetPassword(res, 200, { email: user.email, token: req.params.token });
+  } catch (err) {
+    console.error('Set-password page error:', err);
+    return renderSetPassword(res, 500, { invalid: true });
+  }
+});
+
+router.post('/set-password/:token', async (req, res) => {
+  const token = req.params.token;
+  try {
+    const user = await findByToken(User, token);
+    if (!user) return renderSetPassword(res, 410, { invalid: true });
+
+    const password = String(req.body.password || '');
+    const confirm = String(req.body.confirmPassword || '');
+    if (password.length < 8) return renderSetPassword(res, 400, { email: user.email, token, error: 'Password must be at least 8 characters.' });
+    if (password !== confirm) return renderSetPassword(res, 400, { email: user.email, token, error: 'Passwords do not match.' });
+
+    user.passwordHash = password; // hashed by the pre-save hook
+    clearSetupLink(user);
+    user.lastLogin = new Date();
+    await user.save();
+
+    req.session.user = user.toSafeObject();
+    return res.redirect('/dashboard');
+  } catch (err) {
+    console.error('Set-password error:', err);
+    return renderSetPassword(res, 500, { token, error: 'Something went wrong. Please try again.' });
+  }
+});
+
 // Public sign-up is turned off: client accounts are created by an admin.
 // Set ALLOW_PUBLIC_SIGNUP=true to turn it back on.
 const signupEnabled = () => process.env.ALLOW_PUBLIC_SIGNUP === 'true';

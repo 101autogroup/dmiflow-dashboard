@@ -73,6 +73,8 @@ app.use(async (req, res, next) => {
 
 // AudienceLab webhook - machine-to-machine, no session needed
 app.use('/webhooks/audiencelab', pixelWebhookRoutes);
+// Automatic account creation from onboarding - machine-to-machine, no session needed
+app.use('/provision', require('./routes/provision'));
 
 // Session configuration
 const sessionStore = MongoStore.create({

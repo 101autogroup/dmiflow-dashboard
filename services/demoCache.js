@@ -109,7 +109,7 @@ async function matchOwners(user) {
     (await AudienceKey.find({ r: s.completedRunId, k: { $in: hashes.slice(i, i + 2000) } }).select('k').lean()).forEach(d => hit.add(byHash.get(d.k)));
   }
   const now = new Date();
-  let inMarket = 0;
+  let inMarket = 0, possible = 0;
   for (const o of owners) {
     const keys = keysOf.get(String(o._id)).filter(k => hit.has(k));
     const graceEnd = o.soldAt ? new Date(o.soldAt).getTime() + IN_MARKET_GRACE_DAYS * DAY : 0;
@@ -117,17 +117,18 @@ async function matchOwners(user) {
     const sigs = (o.signals || []).slice();
     const i = sigs.findIndex(x => x.type === 'in_market' && x.source === SOURCE);
     if (matched) {
-      inMarket++;
       const best = keys.sort((a, b) => mk.keyRank(a) - mk.keyRank(b))[0];
+      // only email/phone matches count as shopping now; name + ZIP / household is "Possible"
+      if (mk.keyRank(best) <= 1) inMarket++; else possible++;
       const sig = { type: 'in_market', source: SOURCE, firstAt: i >= 0 ? sigs[i].firstAt : now, lastAt: now, active: true, matchedOn: mk.describeKey(best) || 'audience',
-        topic: 'Car shopping', tier: 'high', strong: mk.keyRank(best) <= 1 };
+        topic: 'Car shopping (high intent)', tier: 'high', strong: mk.keyRank(best) <= 1 };
       if (i >= 0) sigs[i] = sig; else sigs.push(sig);
     } else if (i >= 0 && sigs[i].active) {
       sigs[i] = { ...sigs[i], active: false };
     } else continue;
     await Owner.updateOne({ _id: o._id }, { $set: { signals: sigs } });
   }
-  return { checked: owners.length, inMarket, ready: true };
+  return { checked: owners.length, inMarket, possible, ready: true };
 }
 
 module.exports = { refresh, ready, matchOwners, state, audienceId };

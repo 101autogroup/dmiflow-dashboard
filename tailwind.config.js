@@ -10,7 +10,7 @@ module.exports = {
         mono: ['"JetBrains Mono"', 'ui-monospace', 'monospace'],
       },
       colors: {
-        // Amber (dmiflow.com --amber #FF8A2B / --amber2 #FFB16A)
+        // Amber (emilytix.com --amber #FF8A2B / --amber2 #FFB16A)
         brand: {
           50: '#FFF4EA',
           100: '#FFE4CC',
@@ -23,7 +23,7 @@ module.exports = {
           800: '#9A470D',
           900: '#6E3410',
         },
-        // Ink neutrals (dmiflow.com --ink, --panel, --text, --dim, --faint)
+        // Ink neutrals (emilytix.com --ink, --panel, --text, --dim, --faint)
         surface: {
           50: '#F7F9FB',
           100: '#EEF2F7',
@@ -37,7 +37,7 @@ module.exports = {
           900: '#141A23',
           950: '#0A0D12',
         },
-        // Green "live" signal (dmiflow.com --green #2FE08A)
+        // Green "live" signal (emilytix.com --green #2FE08A)
         emerald: {
           50: '#E9FCF3',
           100: '#C9F8E2',

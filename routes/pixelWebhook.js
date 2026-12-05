@@ -8,7 +8,7 @@ const WebhookHit = require('../models/WebhookHit');
  * AudienceLab webhook receiver.
  *
  * Paste this URL into the pixel's webhook / HTTP endpoint setting in AudienceLab:
- *   https://my.dmiflow.com/webhooks/audiencelab/<AUDIENCELAB_WEBHOOK_SECRET>
+ *   https://my.emilytix.com/webhooks/audiencelab/<AUDIENCELAB_WEBHOOK_SECRET>
  *
  * The secret in the path is the auth (AudienceLab's HTTP endpoint does not sign
  * requests). One URL serves every pixel - each event carries its own pixel_id.
@@ -70,7 +70,7 @@ async function record(req, data) {
 router.get('/:secret?', async (req, res) => {
   await record(req, { status: 'probe' });
   console.log('AudienceLab webhook probe:', req.method);
-  res.status(200).json({ ok: true, service: 'dmiflow-audiencelab-webhook' });
+  res.status(200).json({ ok: true, service: 'emilytix-audiencelab-webhook' });
 });
 
 // URL pasted without the secret

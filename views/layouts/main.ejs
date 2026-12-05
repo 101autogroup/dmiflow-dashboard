@@ -69,6 +69,7 @@
       <nav class="flex-1 p-3 space-y-1 overflow-y-auto">
         <p class="section-label px-3 py-2 text-[10px] font-semibold text-surface-500 uppercase tracking-widest">Menu</p>
         
+        <% if (!user.isDemo) { %>
         <a href="/dashboard" class="nav-item group flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-all <%= currentPath === '/dashboard' ? 'bg-brand-500/10 text-brand-400' : 'text-surface-400 hover:text-white hover:bg-surface-800/50' %>">
           <div class="nav-icon-box w-8 h-8 rounded-lg <%= currentPath === '/dashboard' ? 'bg-brand-500/20' : 'bg-surface-800 group-hover:bg-surface-700' %> flex items-center justify-center flex-shrink-0 transition-colors">
             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -106,15 +107,22 @@
           <span class="nav-text">Website Visitors</span>
         </a>
         
+        <% } %>
         <a href="/owners" class="nav-item group flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-all <%= currentPath.startsWith('/owners') ? 'bg-brand-500/10 text-brand-400' : 'text-surface-400 hover:text-white hover:bg-surface-800/50' %>">
           <div class="nav-icon-box w-8 h-8 rounded-lg <%= currentPath.startsWith('/owners') ? 'bg-brand-500/20' : 'bg-surface-800 group-hover:bg-surface-700' %> flex items-center justify-center flex-shrink-0 transition-colors">
             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
             </svg>
           </div>
-          <span class="nav-text">Re-Active Sold Clients</span>
+          <span class="nav-text">Buyer Radar</span>
         </a>
         
+        <% if (user.isDemo) { %>
+        <div class="pt-3 mt-3 border-t border-surface-800/50 px-3 nav-text">
+          <p class="text-[10px] font-semibold text-brand-400 uppercase tracking-widest mb-2">Free demo</p>
+          <a href="https://www.emilytix.com/#pricing" target="_blank" rel="noopener" class="btn btn-primary text-sm w-full">Start Buyer Radar</a>
+        </div>
+        <% } %>
         <% if (user.role === 'admin') { %>
         <div class="pt-3 mt-3 border-t border-surface-800/50">
           <p class="section-label px-3 py-2 text-[10px] font-semibold text-surface-500 uppercase tracking-widest">Admin</p>

@@ -9,6 +9,7 @@ const owners = require('../services/owners');
 const al = require('../services/audiencelabApi');
 const ghl = require('../services/ghl');
 const ownerImport = require('../services/ownerImport');
+const demo = require('../services/demo');
 
 const PAGE_SIZE = 50;
 const DAY = 86400000;
@@ -96,6 +97,11 @@ function toRow(o) {
   };
 }
 
+// Demo accounts see who is shopping, not refreshed contact details
+function maskRow(r) {
+  return { ...r, phone: '', email: '', moreEmails: 0, masked: true };
+}
+
 function buildFilter(accountId, q) {
   const f = { accountId };
   if (q.show === 'market') f.inMarketNow = true;
@@ -128,7 +134,7 @@ router.get('/', requireAuth, async (req, res) => {
     const isAdmin = me && me.role === 'admin';
     const filters = { search: req.query.search || '', show: ['market', 'site', 'active', 'quiet'].includes(req.query.show) ? req.query.show : '' };
     if (!account) {
-      return res.render('owners/index', { title: 'Re-Active Sold Clients', esc, notSetUp: true, isAdmin, accounts: [], filters });
+      return res.render('owners/index', { title: 'Buyer Radar', esc, notSetUp: true, isAdmin, accounts: [], filters, isDemo: false, demoInfo: null });
     }
     const page = Math.max(1, parseInt(req.query.page) || 1);
     const base = { accountId: account._id };
@@ -145,6 +151,18 @@ router.get('/', requireAuth, async (req, res) => {
       Owner.find({ ...base, lastActiveAt: { $ne: null } }).sort({ lastActiveAt: -1 }).limit(6).lean()
     ]);
 
+    const isDemo = demo.isDemo(account) && !isAdmin;
+    const demoInfo = isDemo ? {
+      uploaded: await demo.uploadedCount(account._id),
+      max: demo.MAX_UPLOAD,
+      expires: fmtDate(account.demo.expiresAt),
+      running: !!(account.ownersSync && account.ownersSync.phase && account.ownersSync.phase !== 'idle'),
+      lastRun: account.ownersSync && account.ownersSync.lastCompletedAt ? fmtDate(account.ownersSync.lastCompletedAt, true) : '',
+      hasAudience: !!(account.owners && account.owners.audienceId),
+      welcome: req.query.welcome === '1',
+      cleared: req.query.cleared === '1'
+    } : null;
+    const rowFn = isDemo ? o => maskRow(toRow(o)) : toRow;
     const acctQs = isAdmin ? 'account=' + encodeURIComponent(String(account._id)) : '';
     const qs = new URLSearchParams();
     if (filters.search) qs.set('search', filters.search);
@@ -152,13 +170,14 @@ router.get('/', requireAuth, async (req, res) => {
     if (isAdmin) qs.set('account', String(account._id));
 
     res.render('owners/index', {
-      title: 'Re-Active Sold Clients', esc, notSetUp: false, isAdmin,
+      title: 'Buyer Radar', esc, notSetUp: false, isAdmin,
       accounts: accounts.map(a => ({ id: String(a._id), name: a.name, label: a.pixelLabel || '' })),
       accountId: String(account._id),
       accountName: account.name,
       filters, acctQs, qs: qs.toString(),
-      owners: list.map(toRow),
-      recent: recent.map(toRow),
+      owners: list.map(rowFn),
+      recent: recent.map(rowFn),
+      isDemo, demoInfo,
       stats: { total, inMarket, onSite, newThisMonth, enrichedFound },
       sync: syncInfo(account),
       hasAudience: !!(account.owners && account.owners.audienceId),
@@ -189,6 +208,12 @@ router.get('/person/:id', requireAuth, async (req, res) => {
         lastPage: s.lastPage || '',
         matchedOn: s.matchedOn || ''
       }));
+    if (demo.isDemo(account) && me.role !== 'admin') {
+      for (const k of ['email', 'phone', 'address', 'city', 'state', 'zip']) o[k] = '';
+      o.otherEmails = []; o.otherPhones = [];
+      o.enriched = {};
+      o.demoMasked = true;
+    }
     res.render('owners/detail', {
       title: 'Owner', esc, fmtPhone,
       isAdmin: me.role === 'admin',
@@ -206,8 +231,9 @@ router.get('/person/:id', requireAuth, async (req, res) => {
 // CSV export
 router.get('/export.csv', requireAuth, async (req, res) => {
   try {
-    const { account } = await resolveAccount(req);
+    const { me, account } = await resolveAccount(req);
     if (!account) return res.redirect('/owners');
+    if (demo.isDemo(account) && me.role !== 'admin') return res.redirect('/owners');
     const list = await Owner.find(buildFilter(account._id, req.query)).sort({ lastActiveAt: -1, soldAt: -1 }).limit(20000).lean();
     const cols = ['First Name', 'Last Name', 'Deal', 'Stage', 'Sold Date', 'Status', 'Reactivated', 'Last Active', 'Email', 'Other Emails', 'Phone', 'Other Phones', 'Address', 'City', 'State', 'ZIP', 'Website Visits', 'Last Page', 'Salesperson', 'Dealership', 'Purchases', 'Do Not Contact', 'Notes', 'Source'];
     const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
@@ -327,7 +353,10 @@ router.get('/cron', async (req, res) => {
   const deadline = Date.now() + 240000;
   const results = [];
   try {
-    const accounts = await User.find({ 'owners.enabled': true });
+    const purged = await demo.purgeExpired();
+    if (purged) results.push({ account: 'expired demos', deleted: purged });
+    // Demo accounts run from the dealer's browser, not the daily cron (data cost)
+    const accounts = await User.find({ 'owners.enabled': true, 'demo.isDemo': { $ne: true } });
     for (const u of accounts) {
       const st = u.ownersSync || {};
       // Several cron calls a day continue one run; once today's run is done, the rest skip

@@ -86,6 +86,16 @@ const userSchema = new mongoose.Schema({
   // One-time "set your password" link: sha256 of the token, and when it expires
   setupTokenHash: { type: String, default: '' },
   setupTokenExpires: Date,
+  // Self-serve Buyer Radar demo (services/demo.js). Deleted with its customers at expiresAt.
+  demo: {
+    isDemo: { type: Boolean, default: false, index: true },
+    expiresAt: Date,
+    signupIp: { type: String, default: '' },
+    dealership: { type: String, default: '' },
+    dealershipType: { type: String, default: '' },
+    phone: { type: String, default: '' },
+    uploadedAt: Date
+  },
   createdAt: {
     type: Date,
     default: Date.now
@@ -122,6 +132,8 @@ userSchema.methods.toSafeObject = function() {
     role: this.role,
     assignedAgentIds: this.assignedAgentIds,
     assignedPixelId: this.assignedPixelId,
+    isDemo: !!(this.demo && this.demo.isDemo),
+    demoExpiresAt: this.demo && this.demo.isDemo ? this.demo.expiresAt : null,
     createdAt: this.createdAt
   };
 };

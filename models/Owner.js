@@ -28,7 +28,9 @@ const signalSchema = new mongoose.Schema({
 
 const ownerSchema = new mongoose.Schema({
   accountId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
-  source: { type: String, default: 'ghl' }, // ghl | import
+  source: { type: String, default: 'ghl' }, // ghl | import | sample
+  // Fictional customer in a demo account's locked sample batch (services/demo.js)
+  sample: { type: Boolean, default: false },
   externalId: { type: String, required: true }, // GHL opportunity id, or imp:<hash> for imports
   contactId: String,
 

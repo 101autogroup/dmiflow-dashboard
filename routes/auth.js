@@ -33,6 +33,11 @@ router.post('/login', requireGuest, async (req, res) => {
       });
     }
 
+    // An expired demo is deleted by the daily cron; until then it can't sign in
+    if (user.demo && user.demo.isDemo && user.demo.expiresAt && user.demo.expiresAt < new Date()) {
+      return res.redirect('/demo?expired=1');
+    }
+
     // Check password
     const isMatch = await user.comparePassword(password);
     if (!isMatch) {
@@ -49,7 +54,7 @@ router.post('/login', requireGuest, async (req, res) => {
     // Create session
     req.session.user = user.toSafeObject();
     
-    res.redirect('/dashboard');
+    res.redirect(req.session.user.isDemo ? '/owners' : '/dashboard');
   } catch (error) {
     console.error('Login error:', error);
     res.render('auth/login', {
@@ -179,7 +184,12 @@ router.post('/signup', requireGuest, async (req, res) => {
 });
 
 // GET /logout
-router.get('/logout', (req, res) => {
+router.get('/logout', async (req, res) => {
+  const u = req.session.user;
+  // Demo: the dealer's uploaded customers are deleted when they leave (the sample batch stays)
+  if (u && u.isDemo) {
+    try { await require('../services/demo').deleteUploads(u.id); } catch (e) { console.error('Demo logout cleanup failed:', e.message); }
+  }
   req.session.destroy((err) => {
     if (err) {
       console.error('Logout error:', err);

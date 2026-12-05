@@ -15,6 +15,7 @@ const adminRoutes = require('./routes/admin');
 const visitorsRoutes = require('./routes/visitors');
 const pixelWebhookRoutes = require('./routes/pixelWebhook');
 const ownersRoutes = require('./routes/owners');
+const demoRoutes = require('./routes/demo');
 
 const app = express();
 
@@ -99,6 +100,19 @@ app.use(session({
   }
 }));
 
+// Demo accounts: end the session once the demo expires, and keep demo users
+// on Buyer Radar (no calls, agents, visitors, settings or exports)
+const DEMO_PATHS = /^\/(owners(\/?$|\/person\/)|demo(\/|$)|logout$)/;
+app.use((req, res, next) => {
+  const u = req.session.user;
+  if (!u || !u.isDemo) return next();
+  if (u.demoExpiresAt && new Date(u.demoExpiresAt) < new Date()) {
+    return req.session.destroy(() => res.redirect('/demo?expired=1'));
+  }
+  if (!DEMO_PATHS.test(req.path)) return res.redirect('/owners');
+  next();
+});
+
 // Make user available to all views
 app.use((req, res, next) => {
   res.locals.user = req.session.user || null;
@@ -115,11 +129,12 @@ app.use('/agent-change-requests', agentChangeRequestsRoutes);
 app.use('/admin', adminRoutes);
 app.use('/visitors', visitorsRoutes);
 app.use('/owners', ownersRoutes);
+app.use('/demo', demoRoutes);
 
 // Home redirect
 app.get('/', (req, res) => {
   if (req.session.user) {
-    res.redirect('/dashboard');
+    res.redirect(req.session.user.isDemo ? '/owners' : '/dashboard');
   } else {
     res.redirect('/login');
   }

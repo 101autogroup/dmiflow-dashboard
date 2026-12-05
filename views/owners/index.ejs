@@ -4,21 +4,22 @@
   <!-- Header -->
   <div class="flex flex-wrap items-end justify-between gap-4">
     <div>
-      <p class="eyebrow">Re-Active Sold Clients</p>
+      <p class="eyebrow">Buyer Radar${isDemo ? ' &middot; Free demo' : ''}</p>
       <h1 class="page-title mt-2">Past customers shopping again</h1>
       <p class="text-surface-400 text-sm mt-1">Your sold clients, watched daily on your website and in in-market shopper data${!notSetUp ? '<span class="text-surface-200"> &middot; ' + esc(accountName) + '</span>' : ''}</p>
     </div>
     ${!notSetUp ? `
     <div class="flex flex-wrap items-center gap-2">
       ${isAdmin ? `<a href="/owners/settings?${esc(acctQs)}" class="btn btn-secondary">Settings</a>` : ''}
-      <a href="/owners/export.csv${qs ? '?' + esc(qs) : ''}" class="btn btn-primary">
+      ${isDemo ? `<a href="https://www.emilytix.com/#pricing" target="_blank" rel="noopener" class="btn btn-primary">Start Buyer Radar</a>` : `<a href="/owners/export.csv${qs ? '?' + esc(qs) : ''}" class="btn btn-primary">
         <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
         Export CSV
-      </a>
+      </a>`}
     </div>` : ''}
   </div>
 
   <div class="rounded-xl border border-surface-800 bg-surface-900/50 px-4 py-3 text-sm leading-relaxed text-surface-300"><span class="font-semibold text-surface-100">What this page does: </span>Your past customers who look like they are shopping for their next vehicle. Every day we check your sold clients against two signals: visits to your website (picked up by your visitor pixel) and in-market shopper data showing they are actively researching cars. Anyone at the same home address counts too, so a spouse who starts shopping shows up here as well. Contact details are refreshed automatically. Reach out to anyone marked Shopping now or On your website before another dealer gets to them, using only channels they have agreed to.</div>
+
 
   ${notSetUp ? `
   <div class="card text-center py-14">
@@ -26,6 +27,122 @@
     <p class="text-surface-400 text-sm mt-1">${isAdmin ? 'Turn it on for an account in <a href="/owners/settings" class="text-brand-400 hover:underline">Owners settings</a>.' : 'Contact Emilytix to start watching your sold clients for their next purchase.'}</p>
   </div>
   ` : `
+
+
+  ${isDemo ? `
+  <!-- Demo panel -->
+  <div class="card p-4 sm:p-5 border-brand-500/30">
+    ${demoInfo.welcome ? '<p class="text-sm text-emerald-400 font-semibold mb-3">Your demo is ready. The 20 customers below are a fictional sample batch so you can see how Buyer Radar looks.</p>' : ''}
+    ${demoInfo.cleared ? '<p class="text-sm text-emerald-400 font-semibold mb-3">Your uploaded customers were deleted. The sample batch stays.</p>' : ''}
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
+      <div class="lg:col-span-2 space-y-2">
+        <p class="stat-label">Try it on your own customers</p>
+        <p class="text-sm text-surface-200">Upload up to <b>${demoInfo.max}</b> sold customers (CSV or Excel with a <b>Name</b> or <b>First Name</b> + <b>Last Name</b> column, plus <b>Email</b>, <b>Phone</b>, <b>Vehicle</b> and <b>Sold Date</b> if you have them). Then press <b>Run Buyer Radar</b> and keep this tab open while it checks them.</p>
+        <p class="text-xs text-surface-500">Uploaded: <span id="demoCount">${demoInfo.uploaded}</span> of ${demoInfo.max} &middot; ${demoInfo.lastRun ? 'last checked ' + esc(demoInfo.lastRun) : 'not checked yet'} &middot; demo ends ${esc(demoInfo.expires)}. Your uploaded customers are deleted when you log out or the demo ends. Contact details stay hidden in the demo.</p>
+        ${!demoInfo.hasAudience ? '<p class="text-xs text-brand-300">In-market matching is being set up for demos. Your list will be checked as soon as it is on.</p>' : ''}
+      </div>
+      <div class="flex flex-col gap-2">
+        <label class="btn btn-secondary text-sm cursor-pointer ${demoInfo.uploaded >= demoInfo.max ? 'opacity-50 pointer-events-none' : ''}">1. Upload customers<input type="file" id="demoFile" accept=".csv,.xlsx,.xls,.txt,text/csv" class="hidden"></label>
+        <button type="button" id="demoRun" class="btn btn-primary text-sm" ${demoInfo.uploaded ? '' : 'disabled'}>${demoInfo.running ? 'Continue checking' : '2. Run Buyer Radar'}</button>
+        ${demoInfo.uploaded ? `<form method="POST" action="/demo/clear" onsubmit="return confirm('Delete your uploaded customers? The sample batch stays.')"><button type="submit" class="btn btn-secondary text-sm w-full">Delete my customers</button></form>` : ''}
+      </div>
+    </div>
+    <div id="demoBar" class="hidden mt-4 h-2 rounded-full bg-surface-800 overflow-hidden"><div id="demoBarFill" class="h-full bg-brand-500 transition-all" style="width:5%"></div></div>
+    <p id="demoLog" class="text-xs text-surface-400 mt-2 font-mono"></p>
+    <div class="mt-4 pt-4 border-t border-white/[.07] flex flex-wrap items-center justify-between gap-3">
+      <p class="text-sm text-surface-300">Like what you see? Buyer Radar is $1,295/mo, month-to-month, with your first 30 days included with setup.</p>
+      <div class="flex gap-2">
+        <a href="https://www.emilytix.com/#pricing" target="_blank" rel="noopener" class="btn btn-primary text-sm">Start Buyer Radar</a>
+        <a href="mailto:sales@emilytix.com?subject=Buyer%20Radar%20demo" class="btn btn-secondary text-sm">Talk to us</a>
+      </div>
+    </div>
+  </div>
+  <script>
+  (function () {
+    var log = document.getElementById('demoLog'), run = document.getElementById('demoRun');
+    var bar = document.getElementById('demoBar'), fill = document.getElementById('demoBarFill');
+    var NL = String.fromCharCode(10), CR = String.fromCharCode(13), Q = String.fromCharCode(34);
+    function parseCsv(text) {
+      var rows = [], row = [], field = '', inQ = false, i = 0;
+      if (text.charCodeAt(0) === 0xFEFF) i = 1;
+      for (; i < text.length; i++) {
+        var c = text[i];
+        if (inQ) { if (c === Q) { if (text[i + 1] === Q) { field += Q; i++; } else { inQ = false; } } else { field += c; } }
+        else if (c === Q) { inQ = true; }
+        else if (c === ',') { row.push(field); field = ''; }
+        else if (c === NL) { row.push(field); rows.push(row); row = []; field = ''; }
+        else if (c !== CR) { field += c; }
+      }
+      if (field || row.length) { row.push(field); rows.push(row); }
+      return rows.filter(function (r) { return r.some(function (x) { return x.trim(); }); });
+    }
+    function toObjects(rows) {
+      if (!rows.length) return [];
+      var h = rows[0].map(function (x) { return x.trim(); });
+      return rows.slice(1).map(function (r) { var o = {}; h.forEach(function (k, j) { if (k) o[k] = r[j] || ''; }); return o; });
+    }
+    function loadXlsx(cb) {
+      if (window.XLSX) return cb();
+      var sc = document.createElement('script');
+      sc.src = 'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js';
+      sc.onload = cb;
+      sc.onerror = function () { log.textContent = 'Could not read Excel files right now. Save it as CSV and try again.'; };
+      document.head.appendChild(sc);
+    }
+    function sheetsOfWorkbook(buf) {
+      var wb = window.XLSX.read(buf, { type: 'array' });
+      var name = wb.SheetNames[0];
+      var rows = window.XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, raw: false, defval: '' })
+        .map(function (r) { return r.map(function (x) { return String(x == null ? '' : x); }); })
+        .filter(function (r) { return r.some(function (x) { return x.trim(); }); });
+      return [{ name: name, rows: toObjects(rows) }];
+    }
+    function send(sheets) {
+      log.textContent = 'Uploading...';
+      fetch('/demo/upload', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify({ sheets: sheets }) })
+        .then(function (r) { return r.json(); })
+        .then(function (r) {
+          if (!r.ok) { log.textContent = r.error || 'Upload failed.'; return; }
+          log.textContent = 'Uploaded ' + r.created + ' customers' + (r.trimmed ? ' (only the first ' + r.max + ' rows are used in the demo)' : '') + '. Checking them now...';
+          setTimeout(function () { location.href = '/owners?run=1'; }, 900);
+        })
+        .catch(function (e) { log.textContent = 'Upload failed: ' + e.message; });
+    }
+    var file = document.getElementById('demoFile');
+    if (file) file.addEventListener('change', function (ev) {
+      var f = ev.target.files[0];
+      if (!f) return;
+      if (/[.]xlsx?$/i.test(f.name)) {
+        log.textContent = 'Reading Excel file...';
+        loadXlsx(function () { var r = new FileReader(); r.onload = function () { send(sheetsOfWorkbook(new Uint8Array(r.result))); }; r.readAsArrayBuffer(f); });
+        return;
+      }
+      var reader = new FileReader();
+      reader.onload = function () { send([{ name: 'Upload', rows: toObjects(parseCsv(String(reader.result))) }]); };
+      reader.readAsText(f);
+    });
+    var LABELS = { import: 'Loading your list', enrich: 'Refreshing contact details', website: 'Checking website visits', audience: 'Checking in-market shoppers', finish: 'Scoring results' };
+    function go() {
+      run.disabled = true; run.textContent = 'Checking...'; bar.classList.remove('hidden');
+      (function loop() {
+        fetch('/demo/sync-step', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: '{}' })
+          .then(function (r) { return r.json(); })
+          .then(function (r) {
+            var pct = r.phase === 'enrich' ? 15 : r.phase === 'website' ? 35 : r.phase === 'audience' ? (r.audience && r.audience.pages ? 40 + Math.round(55 * r.audience.page / r.audience.pages) : 45) : r.phase === 'finish' ? 97 : 10;
+            fill.style.width = (r.done ? 100 : pct) + '%';
+            log.textContent = (LABELS[r.phase] || 'Working') + (r.phase === 'enrich' && r.enrichLeft ? ' (' + r.enrichLeft + ' left)' : '') + (r.audience && r.phase === 'audience' ? ' (page ' + r.audience.page + ' of ' + r.audience.pages + ')' : '') + '... keep this tab open.';
+            if (r.error) { log.textContent = r.error; run.disabled = false; run.textContent = 'Continue checking'; return; }
+            if (r.done) { log.textContent = 'Done. Loading your results...'; setTimeout(function () { location.href = '/owners'; }, 900); }
+            else loop();
+          })
+          .catch(function () { log.textContent = 'Connection lost. Press Continue checking.'; run.disabled = false; run.textContent = 'Continue checking'; });
+      })();
+    }
+    if (run) run.addEventListener('click', go);
+    if (run && !run.disabled && /[?&]run=1/.test(location.search)) go();
+  })();
+  </script>
+  ` : ''}
 
   ${isAdmin ? `
   <!-- Admin: account + sync -->

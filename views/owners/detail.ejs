@@ -2,7 +2,7 @@
 <div class="space-y-6">
   <a href="/owners${acctQs ? '?' + esc(acctQs) : ''}" class="inline-flex items-center gap-2 text-surface-400 hover:text-surface-200 transition-colors">
     <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"/></svg>
-    Back to Re-Active Sold Clients
+    Back to Buyer Radar
   </a>
 
   <div class="card">
@@ -22,6 +22,7 @@
       </div>
     </div>
 
+    ${o.demoMasked ? `<div class="mt-6 rounded-xl border border-brand-500/25 bg-brand-500/5 px-4 py-3 text-sm text-surface-300">Contact details are hidden in the demo. As a client you see each customer's refreshed phone, email and address here. <a href="https://www.emilytix.com/#pricing" target="_blank" rel="noopener" class="text-brand-400 hover:underline">See plans</a></div>` : `
     <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mt-6 text-sm">
       <div>
         <p class="stat-label mb-1">Email</p>
@@ -40,7 +41,7 @@
         <p class="text-surface-200">${esc([(o.enriched || {}).address, (o.enriched || {}).city, (o.enriched || {}).state, (o.enriched || {}).zip].filter(Boolean).join(', ')) || '&mdash;'}</p>
         <p class="text-xs text-surface-500 mt-1">${o.enrichStatus === 'found' ? 'Enriched ' + esc(enrichedAt) : o.enrichStatus === 'not_found' ? 'No match found in enrichment (' + esc(enrichedAt) + ')' : o.enrichStatus === 'error' ? 'Enrichment error' + (isAdmin && o.enrichError ? ': ' + esc(o.enrichError) : '') : 'Not enriched yet'}</p>
       </div>
-    </div>
+    </div>`}
   </div>
 
   ${o.ghlPushedAt ? '<div class="p-3 bg-emerald-500/10 border border-emerald-500/20 rounded-xl text-sm text-emerald-300">Sent to GHL as a re-active client on ' + esc(new Date(o.ghlPushedAt).toLocaleDateString('en-US', { timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric', year: 'numeric' })) + ' (tag, note and opportunity)</div>' : (isAdmin && o.ghlPushError ? '<div class="p-3 bg-brand-500/10 border border-brand-500/20 rounded-xl text-sm text-brand-300">GHL push failed: ' + esc(o.ghlPushError) + '</div>' : '')}

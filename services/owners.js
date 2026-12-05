@@ -583,9 +583,11 @@ async function runStep(user, deadline) {
     while (Date.now() < deadline) {
       if (s.phase === 'import') {
         // Without a GHL token, still work the owners already on file (spreadsheet imports)
+        const useGhl = ghl.configured() && !!(user.owners && user.owners.ghlLocationId);
         if (!ghl.configured()) notes.push('GHL not connected yet (GHL_API_TOKEN missing) - skipped GHL import');
+        else if (!useGhl) notes.push('No GHL location for this account - working uploaded customers only');
         else { notes.push(await importFromGhl(user)); s.lastImportAt = new Date(); }
-        s.phase = ghl.configured() ? 'contacts' : (al.configured() ? 'enrich' : 'website');
+        s.phase = useGhl ? 'contacts' : (al.configured() ? 'enrich' : 'website');
       } else if (s.phase === 'contacts') {
         if (!(await nextContact(user))) s.phase = al.configured() ? 'enrich' : 'website';
         else continue; // no save per contact

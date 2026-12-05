@@ -35,7 +35,10 @@ const stateSchema = new mongoose.Schema({
 }, { versionKey: false });
 const CacheState = mongoose.models.DemoCacheState || mongoose.model('DemoCacheState', stateSchema, 'demo_cache_state');
 
-function audienceId() { return process.env.DEMO_AUDIENCE_ID || ''; }
+// "Emilytix Demo - SoCal Car Shoppers (LA + Ventura)" in AudienceLab (NCS workspace), refreshed daily.
+// Override with DEMO_AUDIENCE_ID in Vercel.
+const DEFAULT_AUDIENCE_ID = '9d8d8ce2-da90-4212-b279-1093b494d023';
+function audienceId() { return process.env.DEMO_AUDIENCE_ID || DEFAULT_AUDIENCE_ID; }
 
 async function state() {
   return (await CacheState.findById('demo').lean()) || null;

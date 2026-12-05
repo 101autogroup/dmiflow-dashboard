@@ -128,7 +128,14 @@ async function createDemo({ name, email, password, dealership, dealershipType, p
   email = String(email || '').toLowerCase().trim();
   name = String(name || '').trim();
   dealership = String(dealership || '').trim();
-  if (!name || !email || !dealership || !password) return { error: 'Please fill in every field.' };
+  phone = String(phone || '').trim();
+  // No lead, no demo: name, store and a callable phone are required
+  if (!name || !email || !dealership || !password || !phone) return { error: 'Please fill in every field.' };
+  if (name.replace(/[^a-z]/gi, '').length < 2) return { error: 'Please enter your name.' };
+  if (dealership.replace(/[^a-z0-9]/gi, '').length < 2) return { error: 'Please enter your dealership name.' };
+  const digits = phone.replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '');
+  if (digits.length !== 10 || /^(\d)\1{9}$/.test(digits) || /^[01]/.test(digits)) return { error: 'Please enter a valid 10-digit phone number.' };
+  phone = '(' + digits.slice(0, 3) + ') ' + digits.slice(3, 6) + '-' + digits.slice(6);
   if (!isWorkEmail(email)) return { error: 'Please use your dealership email address (not Gmail, Yahoo, Outlook or similar).' };
   if (String(password).length < 8) return { error: 'Password must be at least 8 characters.' };
   if (await User.exists({ email })) return { error: 'That email already has an account. Sign in instead, or email sales@emilytix.com.' };
@@ -152,7 +159,7 @@ async function createDemo({ name, email, password, dealership, dealershipType, p
       signupIp: ip || '',
       dealership,
       dealershipType: String(dealershipType || '').trim(),
-      phone: String(phone || '').trim()
+      phone
     }
   });
   await user.save();

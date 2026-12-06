@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const User = require('../models/User');
+const Owner = require('../models/Owner');
 const demo = require('../services/demo');
 const owners = require('../services/owners');
 const ownerImport = require('../services/ownerImport');
@@ -83,6 +84,75 @@ router.post('/upload', express.json({ limit: '2mb' }), requireDemo, async (req, 
   } catch (err) {
     console.error('Demo upload error:', err);
     res.status(500).json({ ok: false, error: 'Upload failed. Please try a CSV file.' });
+  }
+});
+
+// POST /demo/quick - Quick Check: add typed/pasted customers and match them instantly
+// against the shared in-market cache (no contact refresh, so it answers in seconds).
+// Body: { customers: [{ name, phones: [], emails: [], zip, vehicle, soldAt }] }
+const STATUS_ORDER = { shopping: 0, site: 1, possible: 2, recent: 3, nokeys: 4, quiet: 5 };
+router.post('/quick', express.json({ limit: '1mb' }), requireDemo, async (req, res) => {
+  try {
+    const u = req.demoUser;
+    const list = (Array.isArray(req.body.customers) ? req.body.customers : [])
+      .filter(c => c && typeof c === 'object' && /[a-z]/i.test(String(c.name || '')));
+    const room = demo.MAX_UPLOAD - await demo.uploadedCount(u._id);
+    let trimmed = false, created = 0;
+    const before = new Set(list.length ? (await Owner.find({ accountId: u._id, sample: { $ne: true } }).select('_id').lean()).map(o => String(o._id)) : []);
+    if (list.length) {
+      if (room <= 0) return res.status(400).json({ ok: false, error: `You've reached ${demo.MAX_UPLOAD} customers. Press "Delete my customers" to try a different list.` });
+      const keep = list.slice(0, room);
+      trimmed = keep.length < list.length;
+      const str = v => String(v == null ? '' : v).slice(0, 200);
+      const arr = v => (Array.isArray(v) ? v : [v]).map(str).filter(Boolean).slice(0, 5).join('; ');
+      const rows = keep.map(c => ({
+        Name: str(c.name), Phone: arr(c.phones), Email: arr(c.emails), Zip: str(c.zip), Vehicle: str(c.vehicle), 'Sold Date': str(c.soldAt)
+      }));
+      const r = await ownerImport.importSheets(u, [{ name: 'Quick Check', rows }]);
+      created = r.created;
+      if (!u.demo.uploadedAt) u.demo.uploadedAt = new Date();
+      u.markModified('demo');
+      await u.save();
+    }
+    const cacheOk = await demoCache.ready();
+    let cache = { checked: 0, inMarket: 0, possible: 0 };
+    if (cacheOk) {
+      cache = await demoCache.matchOwners(u);
+      await owners.rollup(u);
+    }
+    const mine = await Owner.find({ accountId: u._id, sample: { $ne: true } })
+      .select('_id firstName lastName deal soldAt email phone otherEmails otherPhones zip address enriched inMarketNow onWebsite30d possibleNow').lean();
+    const DAY = 86400000;
+    const results = mine.map(o => {
+      const keys = owners.ownerKeys(o);
+      const strong = keys.some(k => /^[ehp]:/.test(k));
+      let status = 'quiet';
+      if (o.inMarketNow) status = 'shopping';
+      else if (o.onWebsite30d) status = 'site';
+      else if (o.possibleNow) status = 'possible';
+      else if (!keys.length) status = 'nokeys';
+      else if (o.soldAt && Date.now() - new Date(o.soldAt) < owners.IN_MARKET_GRACE_DAYS * DAY) status = 'recent';
+      return {
+        name: [o.firstName, o.lastName].filter(Boolean).join(' '),
+        vehicle: o.deal || '', status, strong,
+        isNew: list.length > 0 && !before.has(String(o._id))
+      };
+    }).sort((a, b) => (b.isNew - a.isNew) || (STATUS_ORDER[a.status] - STATUS_ORDER[b.status]));
+    const count = s => results.filter(x => x.status === s).length;
+    const summary = { checked: results.length, inMarket: count('shopping'), onSite: count('site'), possible: count('possible'), nokeys: count('nokeys'), recent: count('recent') };
+    if (cacheOk && results.length) {
+      // first meaningful check emails the dealer + alerts sales (once per demo); later checks just save
+      if (!u.demo.notifiedAt && results.length >= 10) await demo.finishScan(u, { checked: results.length, inMarket: summary.inMarket });
+      else {
+        u.demo.lastResult = { checked: results.length, inMarket: summary.inMarket, onSite: summary.onSite, at: new Date() };
+        u.markModified('demo');
+        await u.save();
+      }
+    }
+    res.json({ ok: true, ready: cacheOk, created, trimmed, max: demo.MAX_UPLOAD, summary, results });
+  } catch (err) {
+    console.error('Demo quick check error:', err);
+    res.status(500).json({ ok: false, error: 'Check failed. Please try again.' });
   }
 });
 

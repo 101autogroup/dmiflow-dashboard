@@ -1,7 +1,7 @@
 /** @type {import('tailwindcss').Config} */
 // Palette and fonts match emilytix.com: ink backgrounds, amber accent, green "live" signal.
 module.exports = {
-  content: ["./views/**/*.ejs"],
+  content: ["./views/**/*.ejs", "./public/js/**/*.js"],
   theme: {
     extend: {
       fontFamily: {

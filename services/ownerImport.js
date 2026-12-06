@@ -24,13 +24,26 @@ const { ownerKeys } = require('./owners');
 // "do not call yet" means not yet (lease not up), so it is not a do-not-contact flag
 const DNC_RX = /\b(dnc|dnd|do not (contact|text|email)|(do not|don'?t) call(?! yet)|stop (texting|calling)|remove me|opt(ed)? ?out)\b/i;
 
+// Headers from Excel/CSV often carry a BOM, quotes, stray spaces or a trailing colon
+function cleanHeader(h) {
+  return String(h || '').replace(/^\uFEFF/, '').replace(/["':*]/g, '').replace(/[_.]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
 function findCol(headers, patterns, exclude) {
   for (const p of patterns) {
-    const h = headers.find(x => p.test(x) && !(exclude && exclude.test(x)));
+    const h = headers.find(x => p.test(cleanHeader(x)) && !(exclude && exclude.test(cleanHeader(x))));
     if (h) return h;
   }
   return null;
 }
+
+const NAME_HEADERS = [/^client name$/i, /^customer( full)?( name)?$/i, /^name$/i, /^full ?name$/i,
+  /^(buyer|client|contact|purchaser|owner|guest)( full)?( name)?$/i, /^(customer|buyer|client) ?1( name)?$/i];
+const FIRST_HEADERS = [/^first ?name$/i, /^first$/i, /^f ?name$/i, /^given ?name$/i, /^(customer|buyer|client|contact) first( name)?$/i];
+const LAST_HEADERS = [/^last ?name$/i, /^last$/i, /^l ?name$/i, /^surname$/i, /^family ?name$/i, /^(customer|buyer|client|contact) last( name)?$/i];
+// last resort: any header with "name" that is not some other kind of name
+const NAME_LOOSE = /name/i;
+const NOT_PERSON = /(first|last|sales|dealer|store|user|file|company|business|vehicle|model|make|street|city|account|lender|bank|f ?& ?i|finance|manager|rep)/i;
 
 function parseDate(v) {
   const s = String(v || '').trim();
@@ -47,16 +60,22 @@ function parseDate(v) {
 function mapRow(row) {
   const headers = Object.keys(row);
   const col = (pats, ex) => { const h = findCol(headers, pats, ex); return h ? String(row[h] || '').trim() : ''; };
-  let name = col([/^client name$/i, /^customer( name)?$/i, /^name$/i, /^full name$/i]);
-  if (!name) name = [col([/^first ?name$/i]), col([/^last ?name$/i])].filter(Boolean).join(' ');
-  const phones = headers.filter(h => /phone/i.test(h)).flatMap(h => mk.splitList(row[h])).map(mk.normPhone).filter(Boolean);
-  const emails = headers.filter(h => /email/i.test(h)).flatMap(h => mk.splitList(row[h])).map(mk.normEmail).filter(Boolean);
+  let name = col(NAME_HEADERS);
+  if (!name) name = [col(FIRST_HEADERS), col(LAST_HEADERS)].filter(Boolean).join(' ');
+  if (!name) name = col([NAME_LOOSE], NOT_PERSON);
+  // "Last, First" in a single name column
+  const lf = name.match(/^([A-Za-z'-]+),\s*([A-Za-z'-]+(?: [A-Za-z'-]+)?)$/);
+  if (lf) name = lf[2] + ' ' + lf[1];
+  const zip = (col([/^(zip|zip ?code|zipcode|postal|postal ?code|postcode)$/i, /zip/i]).match(/\d{5}/) || [''])[0];
+  const phones = headers.filter(h => /(phone|cell|mobile|^tel|telephone)/i.test(cleanHeader(h))).flatMap(h => mk.splitList(row[h])).map(mk.normPhone).filter(Boolean);
+  const emails = headers.filter(h => /e-?mail/i.test(cleanHeader(h))).flatMap(h => mk.splitList(row[h])).map(mk.normEmail).filter(Boolean);
   const notes = col([/notes?/i, /comment/i]);
   const leaseExp = col([/lease exp/i, /maturity/i]);
   return {
     name,
-    soldAt: parseDate(col([/^sold date$/i, /date sold/i, /delivery date/i, /^date$/i])),
-    vehicle: col([/^vehicle$/i, /^car$/i, /^model$/i, /vehicle/i]),
+    soldAt: parseDate(col([/^sold date$/i, /date sold/i, /delivery date/i, /^(sale|deal|purchase|contract) date$/i, /^sold$/i, /^date$/i])),
+    vehicle: col([/^vehicle$/i, /^car$/i, /^model$/i, /^(year make model|ymm|unit|vehicle sold|vehicle purchased)$/i, /vehicle/i]),
+    zip,
     salesperson: col([/sales ?person/i, /^rep$/i, /^sales ?rep/i]),
     dealership: col([/dealership/i, /^dealer$/i, /^store$/i]),
     phones, emails, notes, leaseExp
@@ -82,7 +101,7 @@ function buildPeople(sheets) {
       if (!prev) { sales.set(k, r); continue; }
       prev.phones = uniq(prev.phones.concat(r.phones));
       prev.emails = uniq(prev.emails.concat(r.emails));
-      for (const f of ['vehicle', 'salesperson', 'dealership', 'leaseExp']) if (!prev[f] && r[f]) prev[f] = r[f];
+      for (const f of ['vehicle', 'salesperson', 'dealership', 'leaseExp', 'zip']) if (!prev[f] && r[f]) prev[f] = r[f];
       prev.notes = uniq([prev.notes, r.notes]).join(' | ');
     }
   }
@@ -114,6 +133,7 @@ function buildPeople(sheets) {
       phones: uniq(g.flatMap(s => s.phones)),
       emails: uniq(g.flatMap(s => s.emails)),
       soldAt: latest.soldAt,
+      zip: (g.find(s => s.zip) || {}).zip || '',
       deal: latest.vehicle,
       salesperson: latest.salesperson,
       dealership: latest.dealership,
@@ -158,9 +178,10 @@ async function importSheets(user, sheets) {
         if (v != null && v !== '' && !(Array.isArray(v) && !v.length)) next[k] = v;
       }
       if (!next.soldAt && p.soldAt) next.soldAt = p.soldAt;
+      if (!next.zip && p.zip) next.zip = p.zip;
       next.matchKeys = ownerKeys(next);
       const set = {};
-      for (const k of ['email', 'phone', 'otherEmails', 'otherPhones', 'soldAt', 'matchKeys', ...Object.keys(fields)]) set[k] = next[k];
+      for (const k of ['email', 'phone', 'otherEmails', 'otherPhones', 'soldAt', 'zip', 'matchKeys', ...Object.keys(fields)]) set[k] = next[k];
       ops.push({ updateOne: { filter: { _id: ex._id }, update: { $set: set } } });
       for (const k of next.matchKeys) if (!byKey.has(k)) byKey.set(k, next);
       if (same) updated++; else mergedIntoExisting++;
@@ -171,7 +192,7 @@ async function importSheets(user, sheets) {
       firstName: p.firstName, lastName: p.lastName,
       email: p.emails[0] || '', phone: p.phones[0] || '',
       otherEmails: p.emails.slice(1), otherPhones: p.phones.slice(1),
-      soldAt: p.soldAt, stage: 'Imported sale', status: 'won',
+      soldAt: p.soldAt, zip: p.zip || '', stage: 'Imported sale', status: 'won',
       enrichStatus: 'pending', signals: [], inMarketNow: false, onWebsite30d: false,
       ...fields
     };

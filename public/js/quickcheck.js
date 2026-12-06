@@ -223,7 +223,8 @@
   function showResults(r) {
     var s = r.summary;
     var head;
-    if (!r.ready) head = '<p class="text-brand-300 text-sm">Your customers are saved. Today’s in-market data is still loading, so check again in a few minutes.</p>';
+    if (!s.checked) head = '<p class="text-surface-400 text-sm">No customers checked yet.</p>';
+    else if (!r.ready) head = '<p class="text-brand-300 text-sm">Your customers are saved. Today’s in-market data is still loading, so check again in a few minutes.</p>';
     else if (s.inMarket) head = '<p class="font-display text-2xl sm:text-3xl font-bold text-surface-50 leading-tight">You checked ' + s.checked + ' customer' + (s.checked === 1 ? '' : 's') + '. <span class="text-emerald-400">' + s.inMarket + ' ' + (s.inMarket === 1 ? 'is' : 'are') + ' shopping for a car right now.</span></p>' +
       '<p class="text-surface-400 text-sm mt-1">They already know your store. Buyer Radar watches every customer you’ve ever sold, every day, and tells you the moment one starts shopping.</p>';
     else head = '<p class="font-display text-2xl font-bold text-surface-50 leading-tight">None of these ' + s.checked + ' ' + (s.checked === 1 ? 'is' : 'are') + ' shopping today.</p>' +

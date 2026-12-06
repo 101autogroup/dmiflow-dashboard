@@ -150,7 +150,8 @@ async function importSheets(user, sheets) {
   const people = buildPeople(sheets);
 
   // Everything already on file for this account, in memory: one query, then batched writes
-  const existing = await Owner.find({ accountId: user._id }).lean();
+  // the demo's locked sample batch is never merged with real customers
+  const existing = await Owner.find({ accountId: user._id, sample: { $ne: true } }).lean();
   const byId = new Map(existing.map(o => [o.externalId, o]));
   const byKey = new Map();
   for (const o of existing) for (const k of o.matchKeys || []) if (!byKey.has(k)) byKey.set(k, o);

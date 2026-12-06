@@ -78,12 +78,60 @@ async function storeRecords(records, aud, totals) {
   }
   for (let i = 0; i < ops.length; i += 2000) await RadarKey.bulkWrite(ops.slice(i, i + 2000), { ordered: false });
   if (totals) {
-    await CacheState.updateOne({ _id: 'radar' }, { $set: { ['aud.' + aud.id]: { name: aud.name, tier: aud.tier, total: totals.total, at: now } } }, { upsert: true, strict: false });
+    const p = 'aud.' + aud.id + '.';
+    const set = { [p + 'name']: aud.name, [p + 'tier']: aud.tier, [p + 'total']: totals.total, [p + 'at']: now };
+    if (totals.done) set[p + 'doneAt'] = now; // fully read at least once; never unset mid-reload
+    await CacheState.collection.updateOne({ _id: 'radar' }, { $set: set }, { upsert: true });
   }
 }
 
+/** Ready once every Radar audience has been read in full within the window. */
 async function radarReady() {
+  const doc = await CacheState.collection.findOne({ _id: 'radar' });
+  const auds = Object.values((doc && doc.aud) || {}).filter(a => a && a.at && Date.now() - new Date(a.at) < WINDOW_DAYS * DAY);
+  if (!auds.length || auds.some(a => !a.doneAt || Date.now() - new Date(a.doneAt) > WINDOW_DAYS * DAY)) return false;
   return !!(await RadarKey.exists({ d: { $gte: windowStart() } }));
+}
+
+/**
+ * Load the NCS Radar audiences straight into the demo cache (found by name,
+ * same audiences the NCS account uses). For a first fill or a manual refresh;
+ * after that the NCS daily run keeps the keys fresh. Resumable until `deadline`.
+ */
+const RADAR_NAMES = [
+  { name: 'NCS Radar - New Car Shoppers (High)', topic: 'New cars', tier: 'high' },
+  { name: 'NCS Radar - Lease Shoppers (High)', topic: 'Leases', tier: 'high' },
+  { name: 'NCS Radar - Used Car Shoppers (High)', topic: 'Used cars', tier: 'high' },
+  { name: 'NCS Radar - Trade-in and Financing (High)', topic: 'Trade-in & financing', tier: 'high' },
+  { name: 'NCS Radar - Car Shopping Sites (High)', topic: 'Edmunds / Cars.com', tier: 'high' },
+  { name: 'NCS Radar - All Car Shoppers (Medium)', topic: 'Car shopping', tier: 'medium' }
+];
+async function loadRadar(deadline) {
+  if (!al.configured()) return 'radar load skipped (no AudienceLab key)';
+  let st = await CacheState.collection.findOne({ _id: 'radarload' });
+  if (!st || st.finishedAt) {
+    const all = await al.listAudiences();
+    const byName = new Map(all.map(a => [String(a.name || '').trim(), a]));
+    const list = RADAR_NAMES.map(r => { const a = byName.get(r.name); return a ? { id: String(a.id || a.audience_id || a._id), ...r } : null; }).filter(Boolean);
+    if (!list.length) return 'radar load: NCS Radar audiences not found in AudienceLab';
+    st = { _id: 'radarload', list, idx: 0, page: 0, startedAt: new Date(), finishedAt: null };
+    await CacheState.collection.replaceOne({ _id: 'radarload' }, st, { upsert: true });
+  }
+  while (Date.now() < deadline) {
+    const aud = st.list[st.idx];
+    if (!aud) {
+      await CacheState.collection.updateOne({ _id: 'radarload' }, { $set: { finishedAt: new Date() } });
+      const info = await radarInfo();
+      return `radar loaded: ${st.list.length} NCS Radar audiences, ${info.shoppers.toLocaleString()} shoppers`;
+    }
+    const r = await al.audiencePage(aud.id, st.page + 1);
+    const done = !r.records.length || !r.totalPages || st.page + 1 >= r.totalPages;
+    await storeRecords(r.records, aud, { total: r.total, done });
+    if (done) { st.idx += 1; st.page = 0; } else st.page += 1;
+    await CacheState.collection.updateOne({ _id: 'radarload' }, { $set: { idx: st.idx, page: st.page } });
+  }
+  const aud = st.list[st.idx];
+  return `demo cache page radar ${st.idx + 1}/${st.list.length}${aud ? ' (' + aud.topic + ', page ' + st.page + ')' : ''}`;
 }
 
 /** Shoppers in the Radar audiences (sum of each audience's latest size; people can be in several). */
@@ -110,10 +158,16 @@ async function ready() {
  */
 async function refresh(deadline) {
   const pruned = await RadarKey.deleteMany({ d: { $lt: windowStart() } });
-  if (await radarReady()) {
+  const load = await CacheState.collection.findOne({ _id: 'radarload' });
+  if (await radarReady() && !(load && !load.finishedAt)) {
     const info = await radarInfo();
     return `demo uses NCS Radar keys (${info.shoppers.toLocaleString()} shoppers, last ${WINDOW_DAYS} days; ${pruned.deletedCount || 0} old keys removed)`;
   }
+  return loadRadar(deadline);
+}
+
+/** Old single-audience demo cache (SoCal shoppers), no longer used once Radar keys exist. */
+async function refreshLegacy(deadline) {
   const id = audienceId();
   if (!id || !al.configured()) return 'demo cache skipped (no DEMO_AUDIENCE_ID or AudienceLab key)';
   let s = await state();
@@ -257,4 +311,4 @@ async function matchRadar(user) {
   return { checked: owners.length, inMarket, possible, ready: true };
 }
 
-module.exports = { refresh, ready, matchOwners, state, audienceId, storeRecords, isRadarSource, radarInfo, radarReady, WINDOW_DAYS };
+module.exports = { refresh, refreshLegacy, loadRadar, ready, matchOwners, state, audienceId, storeRecords, isRadarSource, radarInfo, radarReady, WINDOW_DAYS };

@@ -369,7 +369,7 @@ async function audienceStep(user) {
   // Feed the shared demo cache from the NCS Radar audiences (no extra AudienceLab reads)
   const demoCache = require('./demoCache');
   if (demoCache.isRadarSource(list)) {
-    try { await demoCache.storeRecords(r.records, aud, { total: r.total }); } catch (e) { console.error('demo radar keys:', e.message); }
+    try { await demoCache.storeRecords(r.records, aud, { total: r.total, done: !r.records.length || !r.totalPages || page >= r.totalPages }); } catch (e) { console.error('demo radar keys:', e.message); }
   }
   const idxKeys = await keyIndex(user);
   for (const rec of r.records) {

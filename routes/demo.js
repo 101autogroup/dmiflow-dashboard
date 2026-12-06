@@ -213,7 +213,7 @@ router.get('/cache', requireAdmin, async (req, res) => {
   const s = await demoCache.state();
   res.type('html').send(`<!doctype html><title>Demo cache</title><body style="font-family:system-ui;background:#0A0D12;color:#EEF2F7;padding:40px">
 <h2>Buyer Radar demo cache</h2>
-<p>Audience: ${demoCache.audienceId() || '<b style="color:#f66">DEMO_AUDIENCE_ID not set</b>'}</p>
+<p>Source: the 6 NCS Radar audiences (same as the NCS account), matched over the last ${demoCache.WINDOW_DAYS} days. ${await demoCache.radarReady() ? 'Loaded: ' + (await demoCache.radarInfo()).shoppers.toLocaleString() + ' shoppers.' : '<b style="color:#FFB16A">Not loaded yet. Press Refresh now (about 3&ndash;6 minutes).</b>'}</p>
 <p id="st">${s ? (s.completedAt ? 'Last full refresh ' + new Date(s.completedAt).toLocaleString('en-US', { timeZone: 'America/Los_Angeles' }) + ', ' + (s.records || 0).toLocaleString() + ' shoppers' : 'Never completed') + (s.lastError ? ' &middot; last error: ' + s.lastError.replace(/</g, '&lt;') : '') : 'Never run'}</p>
 <button id="go" style="padding:12px 20px;font-size:16px">Refresh now</button><pre id="log"></pre>
 <script>
@@ -223,7 +223,7 @@ document.getElementById('go').onclick=function(){var b=this;b.disabled=true;(fun
 
 router.post('/cache-step', requireAdmin, async (req, res) => {
   try {
-    const message = await demoCache.refresh(Date.now() + 25000);
+    const message = await demoCache.loadRadar(Date.now() + 25000);
     res.json({ ok: true, message, done: !/^demo cache page/.test(message) });
   } catch (err) {
     res.status(500).json({ ok: false, message: err.message, done: true });

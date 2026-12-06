@@ -45,7 +45,7 @@
 
   // Header text -> column kind
   function headerKind(h) {
-    var s = String(h || '').replace(/^﻿/, '').replace(/["':*]/g, '').replace(/[_.]+/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+    var s = String(h || '').replace(/^\uFEFF/, '').replace(/["':*]/g, '').replace(/[_.]+/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
     if (!s) return '';
     if (/^(first|first ?name|f ?name|given ?name|(customer|buyer|client|contact) first( name)?)$/.test(s)) return 'first';
     if (/^(last|last ?name|l ?name|surname|family ?name|(customer|buyer|client|contact) last( name)?)$/.test(s)) return 'last';
@@ -137,9 +137,46 @@
     return out;
   }
 
+  // A line with no delimiters: pull phone/email/ZIP tokens out by whitespace, the rest is the name
+  function splitSpaces(line) {
+    var words = line.trim().split(/\s+/), cells = [], name = [];
+    words.forEach(function (w) {
+      var t = w.replace(/[,;]$/, ''), k = kindOfCell(t);
+      if (k === 'email' || k === 'phone' || k === 'zip' || k === 'date') cells.push(t);
+      else name.push(w);
+    });
+    // phones typed with spaces: "805 555 1234"
+    var joined = name.join(' '), m = joined.match(/(\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}/);
+    if (m) { cells.push(m[0]); joined = joined.replace(m[0], ' ').trim(); }
+    return (joined ? [joined] : []).concat(cells);
+  }
+
   function parseText(text) {
     var lines = String(text || '').replace(/^﻿/, '').split(/\r?\n/).filter(function (l) { return l.trim(); });
-    return rowsToCustomers(lines.map(splitLine));
+    var rows = lines.map(function (l) { return /[\t,;|]/.test(l) ? splitLine(l) : splitSpaces(l); });
+    for (var i = 0; i < Math.min(10, rows.length); i++) if (headerMap(rows[i])) return rowsToCustomers(rows);
+    // No header: a line may be a whole customer, or one customer may be spread over
+    // several lines (copied from a CRM card: "phone email" / "First" / "Last"). Stitch fragments.
+    var out = [], cur = null, contactFirst = null;
+    function hasContact(c) { return c.phones.length > 0 || c.emails.length > 0; }
+    function isFull(c) { return !!c.name && c.name.indexOf(' ') > 0; }
+    function flush() { if (cur && cur.name && /[a-z]/i.test(cur.name)) { cur.name = fixName(cur.name); out.push(cur); } cur = null; }
+    rows.forEach(function (cells) {
+      var c = rowToCustomer(cells, null);
+      if (isFull(c) && hasContact(c)) { flush(); out.push(c); return; } // complete on one line
+      if (contactFirst === null) contactFirst = hasContact(c) && !c.name; // layout: contact line before the name?
+      if (!cur) { cur = c; return; }
+      if (contactFirst) {
+        if (hasContact(c) && cur.name) { flush(); cur = c; return; } // next person's contact
+        if (c.name && isFull(cur) && isFull(c)) { flush(); cur = c; return; }
+      } else if (c.name && cur.name && (isFull(cur) || isFull(c))) { flush(); cur = c; return; } // next person's name
+      if (c.name) cur.name = cur.name ? cur.name + ' ' + c.name : c.name;
+      c.phones.forEach(function (x) { if (cur.phones.indexOf(x) < 0) cur.phones.push(x); });
+      c.emails.forEach(function (x) { if (cur.emails.indexOf(x) < 0) cur.emails.push(x); });
+      ['zip', 'vehicle', 'soldAt'].forEach(function (f) { if (!cur[f] && c[f]) cur[f] = c[f]; });
+    });
+    flush();
+    return out;
   }
 
   function parseCsv(text) {

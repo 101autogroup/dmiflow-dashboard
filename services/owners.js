@@ -366,6 +366,11 @@ async function audienceStep(user) {
   const r = await al.audiencePage(aud.id, page);
   s.audienceTotalPages = r.totalPages;
   run.records = r.total;
+  // Feed the shared demo cache from the NCS Radar audiences (no extra AudienceLab reads)
+  const demoCache = require('./demoCache');
+  if (demoCache.isRadarSource(list)) {
+    try { await demoCache.storeRecords(r.records, aud, { total: r.total }); } catch (e) { console.error('demo radar keys:', e.message); }
+  }
   const idxKeys = await keyIndex(user);
   for (const rec of r.records) {
     for (const { owner, key } of lookup(idxKeys, mk.keysFromRecord(rec))) {

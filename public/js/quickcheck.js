@@ -227,8 +227,12 @@
     else if (!r.ready) head = '<p class="text-brand-300 text-sm">Your customers are saved. Today’s in-market data is still loading, so check again in a few minutes.</p>';
     else if (s.inMarket) head = '<p class="font-display text-2xl sm:text-3xl font-bold text-surface-50 leading-tight">You checked ' + s.checked + ' customer' + (s.checked === 1 ? '' : 's') + '. <span class="text-emerald-400">' + s.inMarket + ' ' + (s.inMarket === 1 ? 'is' : 'are') + ' shopping for a car right now.</span></p>' +
       '<p class="text-surface-400 text-sm mt-1">They already know your store. Buyer Radar watches every customer you’ve ever sold, every day, and tells you the moment one starts shopping.</p>';
-    else head = '<p class="font-display text-2xl font-bold text-surface-50 leading-tight">None of these ' + s.checked + ' ' + (s.checked === 1 ? 'is' : 'are') + ' shopping today.</p>' +
-      '<p class="text-surface-400 text-sm mt-1">That changes daily. Buyer Radar re-checks every sold customer every day and alerts you the moment one comes back in market.' + (s.checked < 20 ? ' Try 20 or more customers with phone or email for a better read.' : '') + '</p>';
+    else head = '<p class="font-display text-2xl font-bold text-surface-50 leading-tight">' + (s.checked === 1 ? 'This customer hasn’t' : 'None of these ' + s.checked + ' have') + ' shown up shopping ' + (r.radar ? 'in the last ' + r.radar.windowDays + ' days' : 'today') + '.</p>' +
+      '<p class="text-surface-400 text-sm mt-1">That’s normal for a short list: in a typical month only a small share of past buyers start shopping. Buyer Radar re-checks every sold customer every day and alerts you the moment one comes back in market.' + (s.checked < 20 ? ' Try 20 or more customers with phone or email for a better read.' : '') + '</p>';
+    var against = r.radar && r.radar.shoppers
+      ? 'Checked against about ' + (Math.round(r.radar.shoppers / 1000) * 1000).toLocaleString() + ' in-market car shoppers seen in the last ' + r.radar.windowDays + ' days.'
+      : 'Checked against today’s in-market car shopper data.';
+    head += '<p class="text-xs text-surface-500 mt-2">' + esc(against) + ' A match needs the same phone or email the shopper uses online.</p>';
     var notes = [];
     if (s.possible) notes.push(s.possible + ' possible (weaker match, name + ZIP)');
     if (s.nokeys) notes.push(s.nokeys + ' name only, can’t be checked yet: add a phone or email, or run a Deep scan');
@@ -237,7 +241,7 @@
       var l = LABEL[x.status] || LABEL.quiet;
       return '<li class="flex items-center justify-between gap-3 py-2 border-b border-white/[.05]">' +
         '<span class="min-w-0"><span class="text-surface-50 font-semibold">' + esc(x.name) + '</span>' + (x.isNew ? ' <span class="text-[10px] uppercase tracking-wider text-brand-300">new</span>' : '') +
-        (x.vehicle ? '<span class="block text-xs text-surface-500 truncate">' + esc(x.vehicle) + '</span>' : '') + '</span>' +
+        '<span class="block text-xs text-surface-500 truncate">' + esc([x.vehicle, x.checkedOn && x.checkedOn.length ? 'checked by ' + x.checkedOn.join(', ') : 'nothing to check yet'].filter(Boolean).join(' · ')) + '</span></span>' +
         '<span class="shrink-0 text-xs font-semibold px-2.5 py-1 rounded-full border ' + l[1] + '">' + l[0] + '</span></li>';
     }).join('');
     resultsEl.innerHTML = '<div class="mt-5 pt-5 border-t border-white/[.07]">' + head +
@@ -254,7 +258,7 @@
     checkBtn.disabled = true;
     var label = checkBtn.textContent;
     checkBtn.textContent = 'Checking...';
-    msg.textContent = 'Checking ' + customers.length + ' customer' + (customers.length === 1 ? '' : 's') + ' against Los Angeles and Ventura County in-market shoppers...';
+    msg.textContent = 'Checking ' + customers.length + ' customer' + (customers.length === 1 ? '' : 's') + ' against in-market car shoppers...';
     fetch('/demo/quick', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify({ customers: customers }) })
       .then(function (r) { return r.json(); })
       .then(function (r) {

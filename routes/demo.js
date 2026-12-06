@@ -132,9 +132,14 @@ router.post('/quick', express.json({ limit: '1mb' }), requireDemo, async (req, r
       else if (o.possibleNow) status = 'possible';
       else if (!keys.length) status = 'nokeys';
       else if (o.soldAt && Date.now() - new Date(o.soldAt) < owners.IN_MARKET_GRACE_DAYS * DAY) status = 'recent';
+      const on = [];
+      if (keys.some(k => /^[eh]:/.test(k))) on.push('email');
+      if (keys.some(k => /^p:/.test(k))) on.push('phone');
+      if (keys.some(k => /^n:/.test(k))) on.push('name + ZIP');
+      if (keys.some(k => /^a:/.test(k))) on.push('home address');
       return {
         name: [o.firstName, o.lastName].filter(Boolean).join(' '),
-        vehicle: o.deal || '', status, strong,
+        vehicle: o.deal || '', status, strong, checkedOn: on,
         isNew: list.length > 0 && !before.has(String(o._id))
       };
     }).sort((a, b) => (b.isNew - a.isNew) || (STATUS_ORDER[a.status] - STATUS_ORDER[b.status]));
@@ -149,7 +154,8 @@ router.post('/quick', express.json({ limit: '1mb' }), requireDemo, async (req, r
         await u.save();
       }
     }
-    res.json({ ok: true, ready: cacheOk, created, trimmed, max: demo.MAX_UPLOAD, summary, results });
+    const radar = cacheOk && await demoCache.radarReady() ? await demoCache.radarInfo() : null;
+    res.json({ ok: true, ready: cacheOk, radar, created, trimmed, max: demo.MAX_UPLOAD, summary, results });
   } catch (err) {
     console.error('Demo quick check error:', err);
     res.status(500).json({ ok: false, error: 'Check failed. Please try again.' });

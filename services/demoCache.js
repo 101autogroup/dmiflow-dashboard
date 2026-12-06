@@ -44,12 +44,61 @@ const CacheState = mongoose.models.DemoCacheState || mongoose.model('DemoCacheSt
 const DEFAULT_AUDIENCE_ID = '9d8d8ce2-da90-4212-b279-1093b494d023';
 function audienceId() { return process.env.DEMO_AUDIENCE_ID || DEFAULT_AUDIENCE_ID; }
 
+// ---------------------------------------------------------------- NCS Radar keys (7-day window)
+//
+// While the NCS account's daily run pages its "NCS Radar - ..." intent
+// audiences (about 92k shoppers), every record's match keys are also stored
+// here (hashed). Demos match against anyone seen in the last WINDOW_DAYS, at
+// no extra AudienceLab cost. hi = seen in a high-intent audience at least once.
+const WINDOW_DAYS = Number(process.env.DEMO_WINDOW_DAYS) || 7;
+const radarSchema = new mongoose.Schema({ _id: String, hi: Boolean, d: Date }, { versionKey: false });
+radarSchema.index({ d: 1 });
+const RadarKey = mongoose.models.DemoRadarKey || mongoose.model('DemoRadarKey', radarSchema, 'demo_radar_keys');
+const windowStart = () => new Date(Date.now() - WINDOW_DAYS * DAY);
+
+/** True when this account's audiences are the NCS Radar audiences (the demo's source). */
+function isRadarSource(audiences) {
+  return (audiences || []).some(a => /^NCS Radar/i.test(a.name || ''));
+}
+
+/** Called from the NCS run for every audience page it reads. */
+async function storeRecords(records, aud, totals) {
+  const now = new Date();
+  const hi = aud.tier !== 'medium';
+  const ops = [];
+  const seen = new Set();
+  for (const rec of records || []) {
+    for (const k of mk.keysFromRecord(rec)) {
+      const id = h(k);
+      if (seen.has(id)) continue;
+      seen.add(id);
+      ops.push({ updateOne: { filter: { _id: id }, update: { $max: { d: now, hi } }, upsert: true } });
+    }
+  }
+  for (let i = 0; i < ops.length; i += 2000) await RadarKey.bulkWrite(ops.slice(i, i + 2000), { ordered: false });
+  if (totals) {
+    await CacheState.updateOne({ _id: 'radar' }, { $set: { ['aud.' + aud.id]: { name: aud.name, tier: aud.tier, total: totals.total, at: now } } }, { upsert: true, strict: false });
+  }
+}
+
+async function radarReady() {
+  return !!(await RadarKey.exists({ d: { $gte: windowStart() } }));
+}
+
+/** Shoppers in the Radar audiences (sum of each audience's latest size; people can be in several). */
+async function radarInfo() {
+  const doc = await CacheState.collection.findOne({ _id: 'radar' });
+  const auds = Object.values((doc && doc.aud) || {}).filter(a => a && a.at && Date.now() - new Date(a.at) < WINDOW_DAYS * DAY);
+  return { audiences: auds.length, shoppers: auds.reduce((n, a) => n + (a.total || 0), 0), windowDays: WINDOW_DAYS };
+}
+
 async function state() {
   return (await CacheState.findById('demo').lean()) || null;
 }
 
 /** True once at least one full pass of the demo audience is stored. */
 async function ready() {
+  if (await radarReady()) return true;
   const s = await state();
   return !!(s && s.completedRunId && s.audienceId === audienceId());
 }
@@ -59,6 +108,11 @@ async function ready() {
  * calls; one full pass per day. Returns a short status string.
  */
 async function refresh(deadline) {
+  const pruned = await RadarKey.deleteMany({ d: { $lt: windowStart() } });
+  if (await radarReady()) {
+    const info = await radarInfo();
+    return `demo uses NCS Radar keys (${info.shoppers.toLocaleString()} shoppers, last ${WINDOW_DAYS} days; ${pruned.deletedCount || 0} old keys removed)`;
+  }
   const id = audienceId();
   if (!id || !al.configured()) return 'demo cache skipped (no DEMO_AUDIENCE_ID or AudienceLab key)';
   let s = await state();
@@ -95,6 +149,7 @@ async function refresh(deadline) {
  * in-market signals. The caller runs the normal rollup afterwards.
  */
 async function matchOwners(user) {
+  if (await radarReady()) return matchRadar(user);
   const s = await state();
   if (!s || !s.completedRunId) return { checked: 0, inMarket: 0, ready: false };
   const { ownerKeys } = require('./owners');
@@ -131,4 +186,45 @@ async function matchOwners(user) {
   return { checked: owners.length, inMarket, possible, ready: true };
 }
 
-module.exports = { refresh, ready, matchOwners, state, audienceId };
+/** Same as matchOwners, against the NCS Radar keys seen in the last WINDOW_DAYS. */
+async function matchRadar(user) {
+  const { ownerKeys } = require('./owners');
+  const owners = await Owner.find({ accountId: user._id, sample: { $ne: true } })
+    .select('_id soldAt firstName lastName email phone address zip otherEmails otherPhones enriched signals').lean();
+  const keysOf = new Map(owners.map(o => [String(o._id), ownerKeys(o)]));
+  const all = [...new Set([].concat(...keysOf.values()))];
+  const byHash = new Map(all.map(k => [h(k), k]));
+  const hashes = [...byHash.keys()];
+  const hit = new Map(); // key -> { hi, d }
+  const since = windowStart();
+  for (let i = 0; i < hashes.length; i += 2000) {
+    (await RadarKey.find({ _id: { $in: hashes.slice(i, i + 2000) }, d: { $gte: since } }).lean()).forEach(doc => hit.set(byHash.get(doc._id), doc));
+  }
+  const now = new Date();
+  let inMarket = 0, possible = 0;
+  for (const o of owners) {
+    const keys = keysOf.get(String(o._id)).filter(k => hit.has(k));
+    const graceEnd = o.soldAt ? new Date(o.soldAt).getTime() + IN_MARKET_GRACE_DAYS * DAY : 0;
+    const matched = keys.length > 0 && Date.now() > graceEnd;
+    const sigs = (o.signals || []).slice();
+    const i = sigs.findIndex(x => x.type === 'in_market' && x.source === SOURCE);
+    if (matched) {
+      // best = strongest key; a strong key in a high-intent audience wins
+      keys.sort((a, b) => (mk.keyRank(a) - mk.keyRank(b)) || ((hit.get(b).hi ? 1 : 0) - (hit.get(a).hi ? 1 : 0)));
+      const strongHi = keys.find(k => mk.keyRank(k) <= 1 && hit.get(k).hi);
+      const best = strongHi || keys[0];
+      const tier = hit.get(best).hi ? 'high' : 'medium';
+      const strong = mk.keyRank(best) <= 1;
+      if (strong && tier === 'high') inMarket++; else possible++;
+      const sig = { type: 'in_market', source: SOURCE, firstAt: i >= 0 ? sigs[i].firstAt : now, lastAt: hit.get(best).d || now, active: true,
+        matchedOn: mk.describeKey(best) || 'audience', topic: tier === 'high' ? 'Car shopping (high intent)' : 'Car shopping (medium intent)', tier, strong };
+      if (i >= 0) sigs[i] = sig; else sigs.push(sig);
+    } else if (i >= 0 && sigs[i].active) {
+      sigs[i] = { ...sigs[i], active: false };
+    } else continue;
+    await Owner.updateOne({ _id: o._id }, { $set: { signals: sigs } });
+  }
+  return { checked: owners.length, inMarket, possible, ready: true };
+}
+
+module.exports = { refresh, ready, matchOwners, state, audienceId, storeRecords, isRadarSource, radarInfo, radarReady, WINDOW_DAYS };

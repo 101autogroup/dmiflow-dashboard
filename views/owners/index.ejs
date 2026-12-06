@@ -72,7 +72,7 @@
     </div>
     <div id="demoBar" class="hidden mt-3 h-2 rounded-full bg-surface-800 overflow-hidden"><div id="demoBarFill" class="h-full bg-brand-500 transition-all" style="width:5%"></div></div>
     <p id="demoLog" class="text-xs text-surface-400 mt-2 font-mono"></p>
-    <p class="text-xs text-surface-500 mt-3">Checked: <span id="demoCount">${demoInfo.uploaded}</span> of ${demoInfo.max} &middot; demo ends ${esc(demoInfo.expires)}. Your customers are deleted when you log out or the demo ends. Contact details stay hidden in the demo. Matched against Los Angeles and Ventura County in-market shopper data.</p>
+    <p class="text-xs text-surface-500 mt-3">Checked: <span id="demoCount">${demoInfo.uploaded}</span> of ${demoInfo.max} &middot; demo ends ${esc(demoInfo.expires)}. Your customers are deleted when you log out or the demo ends. Contact details stay hidden in the demo. Matched against in-market car shoppers seen in the last 7 days.</p>
 
     <div class="mt-4 pt-4 border-t border-white/[.07] flex flex-wrap items-center justify-between gap-3">
       <p class="text-sm text-surface-300">Like what you see? Buyer Radar is $1,295/mo, month-to-month, with your first 30 days included with setup.</p>
@@ -82,7 +82,7 @@
       </div>
     </div>
   </div>
-  <script src="/js/quickcheck.js?v=2"></script>
+  <script src="/js/quickcheck.js?v=3"></script>
   ` : ''}
 
   ${isAdmin ? `

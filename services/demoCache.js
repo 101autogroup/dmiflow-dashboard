@@ -51,7 +51,8 @@ function audienceId() { return process.env.DEMO_AUDIENCE_ID || DEFAULT_AUDIENCE_
 // here (hashed). Demos match against anyone seen in the last WINDOW_DAYS, at
 // no extra AudienceLab cost. hi = seen in a high-intent audience at least once.
 const WINDOW_DAYS = Number(process.env.DEMO_WINDOW_DAYS) || 7;
-const radarSchema = new mongoose.Schema({ _id: String, hi: Boolean, d: Date }, { versionKey: false });
+// hi: seen in a high-intent audience · d: last seen · f: first seen · t: audience topics (New cars, Leases...)
+const radarSchema = new mongoose.Schema({ _id: String, hi: Boolean, d: Date, f: Date, t: [String] }, { versionKey: false });
 radarSchema.index({ d: 1 });
 const RadarKey = mongoose.models.DemoRadarKey || mongoose.model('DemoRadarKey', radarSchema, 'demo_radar_keys');
 const windowStart = () => new Date(Date.now() - WINDOW_DAYS * DAY);
@@ -72,7 +73,7 @@ async function storeRecords(records, aud, totals) {
       const id = h(k);
       if (seen.has(id)) continue;
       seen.add(id);
-      ops.push({ updateOne: { filter: { _id: id }, update: { $max: { d: now, hi } }, upsert: true } });
+      ops.push({ updateOne: { filter: { _id: id }, update: { $max: { d: now, hi }, $min: { f: now }, $addToSet: { t: aud.topic || 'Car shopping' } }, upsert: true } });
     }
   }
   for (let i = 0; i < ops.length; i += 2000) await RadarKey.bulkWrite(ops.slice(i, i + 2000), { ordered: false });
@@ -186,7 +187,13 @@ async function matchOwners(user) {
   return { checked: owners.length, inMarket, possible, ready: true };
 }
 
-/** Same as matchOwners, against the NCS Radar keys seen in the last WINDOW_DAYS. */
+/**
+ * Same as matchOwners, against the NCS Radar keys seen in the last WINDOW_DAYS.
+ * One in_market signal per audience topic (New cars, Leases, Used cars, ...),
+ * with first/last seen and what it matched on, like a live Buyer Radar account.
+ */
+const RADAR = 'demo-radar:';
+const MEDIUM_TOPICS = new Set(['Car shopping']);
 async function matchRadar(user) {
   const { ownerKeys } = require('./owners');
   const owners = await Owner.find({ accountId: user._id, sample: { $ne: true } })
@@ -195,7 +202,7 @@ async function matchRadar(user) {
   const all = [...new Set([].concat(...keysOf.values()))];
   const byHash = new Map(all.map(k => [h(k), k]));
   const hashes = [...byHash.keys()];
-  const hit = new Map(); // key -> { hi, d }
+  const hit = new Map(); // key -> { hi, d, f, t }
   const since = windowStart();
   for (let i = 0; i < hashes.length; i += 2000) {
     (await RadarKey.find({ _id: { $in: hashes.slice(i, i + 2000) }, d: { $gte: since } }).lean()).forEach(doc => hit.set(byHash.get(doc._id), doc));
@@ -206,22 +213,45 @@ async function matchRadar(user) {
     const keys = keysOf.get(String(o._id)).filter(k => hit.has(k));
     const graceEnd = o.soldAt ? new Date(o.soldAt).getTime() + IN_MARKET_GRACE_DAYS * DAY : 0;
     const matched = keys.length > 0 && Date.now() > graceEnd;
-    const sigs = (o.signals || []).slice();
-    const i = sigs.findIndex(x => x.type === 'in_market' && x.source === SOURCE);
+    // topic -> best evidence
+    const topics = new Map();
     if (matched) {
-      // best = strongest key; a strong key in a high-intent audience wins
-      keys.sort((a, b) => (mk.keyRank(a) - mk.keyRank(b)) || ((hit.get(b).hi ? 1 : 0) - (hit.get(a).hi ? 1 : 0)));
-      const strongHi = keys.find(k => mk.keyRank(k) <= 1 && hit.get(k).hi);
-      const best = strongHi || keys[0];
-      const tier = hit.get(best).hi ? 'high' : 'medium';
-      const strong = mk.keyRank(best) <= 1;
-      if (strong && tier === 'high') inMarket++; else possible++;
-      const sig = { type: 'in_market', source: SOURCE, firstAt: i >= 0 ? sigs[i].firstAt : now, lastAt: hit.get(best).d || now, active: true,
-        matchedOn: mk.describeKey(best) || 'audience', topic: tier === 'high' ? 'Car shopping (high intent)' : 'Car shopping (medium intent)', tier, strong };
-      if (i >= 0) sigs[i] = sig; else sigs.push(sig);
-    } else if (i >= 0 && sigs[i].active) {
-      sigs[i] = { ...sigs[i], active: false };
-    } else continue;
+      for (const k of keys) {
+        const doc = hit.get(k);
+        const list = doc.t && doc.t.length ? doc.t : [doc.hi ? 'Car shopping (high intent)' : 'Car shopping'];
+        for (const topic of list) {
+          const tier = MEDIUM_TOPICS.has(topic) ? 'medium' : 'high';
+          const prev = topics.get(topic);
+          const f = doc.f || doc.d, d = doc.d;
+          if (!prev) topics.set(topic, { key: k, tier, f, d });
+          else {
+            if (mk.keyRank(k) < mk.keyRank(prev.key)) prev.key = k;
+            if (f && (!prev.f || f < prev.f)) prev.f = f;
+            if (d && (!prev.d || d > prev.d)) prev.d = d;
+          }
+        }
+      }
+    }
+    const old = o.signals || [];
+    const keep = old.filter(x => !(x.type === 'in_market' && (x.source === SOURCE || String(x.source || '').startsWith(RADAR))));
+    const sigs = keep.slice();
+    const current = new Set();
+    let shop = false;
+    for (const [topic, ev] of topics) {
+      const source = RADAR + topic;
+      current.add(source);
+      const prev = old.find(x => x.type === 'in_market' && x.source === source);
+      const strong = mk.keyRank(ev.key) <= 1;
+      if (strong && ev.tier === 'high') shop = true;
+      sigs.push({ type: 'in_market', source, firstAt: prev && prev.firstAt && (!ev.f || new Date(prev.firstAt) < new Date(ev.f)) ? prev.firstAt : (ev.f || now),
+        lastAt: ev.d || now, active: true, matchedOn: mk.describeKey(ev.key) || 'audience', topic, tier: ev.tier, strong });
+    }
+    // earlier demo signals that are no longer seen: keep as ended history
+    for (const x of old) {
+      if (x.type === 'in_market' && (x.source === SOURCE || String(x.source || '').startsWith(RADAR)) && !current.has(x.source)) sigs.push({ ...x, active: false });
+    }
+    if (topics.size) { if (shop) inMarket++; else possible++; }
+    if (!topics.size && !old.some(x => x.type === 'in_market' && x.active && (x.source === SOURCE || String(x.source || '').startsWith(RADAR)))) continue;
     await Owner.updateOne({ _id: o._id }, { $set: { signals: sigs } });
   }
   return { checked: owners.length, inMarket, possible, ready: true };

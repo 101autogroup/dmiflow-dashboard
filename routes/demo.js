@@ -121,7 +121,7 @@ router.post('/quick', express.json({ limit: '1mb' }), requireDemo, async (req, r
       await owners.rollup(u);
     }
     const mine = await Owner.find({ accountId: u._id, sample: { $ne: true } })
-      .select('_id firstName lastName deal soldAt email phone otherEmails otherPhones zip address enriched inMarketNow onWebsite30d possibleNow').lean();
+      .select('_id firstName lastName deal soldAt email phone otherEmails otherPhones zip address enriched inMarketNow onWebsite30d possibleNow signals score topics reactivatedAt lastActiveAt').lean();
     const DAY = 86400000;
     const results = mine.map(o => {
       const keys = owners.ownerKeys(o);
@@ -140,6 +140,12 @@ router.post('/quick', express.json({ limit: '1mb' }), requireDemo, async (req, r
       return {
         name: [o.firstName, o.lastName].filter(Boolean).join(' '),
         vehicle: o.deal || '', status, strong, checkedOn: on,
+        id: String(o._id),
+        soldAt: o.soldAt || null,
+        score: o.score || 0,
+        details: (o.signals || []).filter(x => x.active && (x.type === 'in_market' || (x.type === 'website' && x.lastAt && Date.now() - new Date(x.lastAt) < 30 * DAY)))
+          .sort((a, b) => ((b.tier !== 'medium') - (a.tier !== 'medium')) || (new Date(b.lastAt) - new Date(a.lastAt)))
+          .map(x => ({ type: x.type, topic: x.topic || '', tier: x.tier || '', matchedOn: x.matchedOn || '', strong: !!x.strong, firstAt: x.firstAt || null, lastAt: x.lastAt || null, lastPage: x.lastPage || '', visits: x.visits || 0 })),
         isNew: list.length > 0 && !before.has(String(o._id))
       };
     }).sort((a, b) => (b.isNew - a.isNew) || (STATUS_ORDER[a.status] - STATUS_ORDER[b.status]));

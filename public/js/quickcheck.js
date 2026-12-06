@@ -274,12 +274,43 @@
     if (s.possible) notes.push(s.possible + ' possible (weaker match, name + ZIP)');
     if (s.nokeys) notes.push(s.nokeys + ' name only, can’t be checked yet: add a phone or email, or run a Deep scan');
     if (s.recent) notes.push(s.recent + ' sold in the last 60 days (not counted, so a new delivery doesn’t look like a shopper)');
+    function day(d) {
+      if (!d) return '';
+      var t = new Date(d), days = Math.floor((Date.now() - t.getTime()) / 86400000);
+      if (days <= 0) return 'today';
+      if (days === 1) return 'yesterday';
+      if (days < 7) return days + ' days ago';
+      return t.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+    }
+    function ago(d) {
+      if (!d) return '';
+      var m = Math.floor((Date.now() - new Date(d).getTime()) / (30.44 * 86400000));
+      return m < 12 ? m + ' mo ago' : (Math.round(m / 6) / 2) + ' yrs ago';
+    }
+    function detailHtml(x) {
+      if (!x.details || !x.details.length) return '';
+      var market = x.details.filter(function (d) { return d.type === 'in_market'; });
+      var site = x.details.filter(function (d) { return d.type === 'website'; });
+      var out = '';
+      if (market.length) {
+        var topics = market.map(function (d) { return '<span class="inline-block mr-1 mb-1 px-2 py-0.5 rounded-md text-[11px] font-semibold ' + (d.tier === 'medium' ? 'bg-amber-500/10 text-amber-200' : 'bg-emerald-500/10 text-emerald-200') + '">' + esc(d.topic) + (d.tier ? ' &middot; ' + esc(d.tier) + ' intent' : '') + '</span>'; }).join('');
+        var first = market.reduce(function (a, d) { return !a || (d.firstAt && new Date(d.firstAt) < new Date(a)) ? d.firstAt : a; }, null);
+        var last = market.reduce(function (a, d) { return !a || (d.lastAt && new Date(d.lastAt) > new Date(a)) ? d.lastAt : a; }, null);
+        var on = market.filter(function (d) { return d.strong; })[0] || market[0];
+        out += '<div class="mt-1.5"><span class="text-[11px] uppercase tracking-wider text-surface-500 mr-1">Researching</span>' + topics + '</div>' +
+          '<p class="text-xs text-surface-400">Last seen shopping <b class="text-surface-200">' + day(last) + '</b> &middot; first seen ' + day(first) + ' &middot; matched on ' + esc(on.matchedOn) + (x.score ? ' &middot; buyer score <b class="text-surface-200">' + x.score + '/100</b>' : '') + '</p>';
+      }
+      site.forEach(function (d) { out += '<p class="text-xs text-sky-300">On your website ' + day(d.lastAt) + (d.visits ? ' &middot; ' + d.visits + ' visits' : '') + (d.lastPage ? ' &middot; last page ' + esc(d.lastPage) : '') + '</p>'; });
+      return out;
+    }
     var rows = r.results.slice(0, 100).map(function (x) {
       var l = LABEL[x.status] || LABEL.quiet;
-      return '<li class="flex items-center justify-between gap-3 py-2 border-b border-white/[.05]">' +
+      return '<li class="flex items-start justify-between gap-3 py-2.5 border-b border-white/[.05]">' +
         '<span class="min-w-0"><span class="text-surface-50 font-semibold">' + esc(x.name) + '</span>' + (x.isNew ? ' <span class="text-[10px] uppercase tracking-wider text-brand-300">new</span>' : '') +
-        '<span class="block text-xs text-surface-500 truncate">' + esc([x.vehicle, x.checkedOn && x.checkedOn.length ? 'checked by ' + x.checkedOn.join(', ') : 'nothing to check yet'].filter(Boolean).join(' · ')) + '</span></span>' +
-        '<span class="shrink-0 text-xs font-semibold px-2.5 py-1 rounded-full border ' + l[1] + '">' + l[0] + '</span></li>';
+        '<span class="block text-xs text-surface-500">' + esc([x.vehicle ? 'Bought ' + x.vehicle + (x.soldAt ? ' (' + ago(x.soldAt) + ')' : '') : (x.soldAt ? 'Bought ' + ago(x.soldAt) : ''), x.checkedOn && x.checkedOn.length ? 'checked by ' + x.checkedOn.join(', ') : 'nothing to check yet'].filter(Boolean).join(' · ')) + '</span>' +
+        detailHtml(x) + '</span>' +
+        '<span class="shrink-0 flex flex-col items-end gap-1"><span class="text-xs font-semibold px-2.5 py-1 rounded-full border ' + l[1] + '">' + l[0] + '</span>' +
+        (x.details && x.details.length ? '<a href="/owners/person/' + esc(x.id) + '" class="text-[11px] text-brand-300 hover:text-brand-200">Full details &rarr;</a>' : '') + '</span></li>';
     }).join('');
     resultsEl.innerHTML = '<div class="mt-5 pt-5 border-t border-white/[.07]">' + head +
       (notes.length ? '<p class="text-xs text-surface-500 mt-2">' + notes.map(esc).join(' &middot; ') + '</p>' : '') +

@@ -56,7 +56,7 @@ const WINDOW_DAYS = Number(process.env.DEMO_WINDOW_DAYS) || 7;
 // readable contact info), then deleted. Demos still only match the last WINDOW_DAYS.
 const RETAIN_DAYS = Number(process.env.SHOPPER_HISTORY_DAYS) || 90;
 // ds: days seen (YYYY-MM-DD, Pacific) - z: ZIP5 of the shopper, when the record has one
-const radarSchema = new mongoose.Schema({ _id: String, hi: Boolean, d: Date, f: Date, t: [String], ds: [String], z: String }, { versionKey: false });
+const radarSchema = new mongoose.Schema({ _id: String, hi: Boolean, d: Date, f: Date, t: [String], ds: [String], z: String, la: mongoose.Schema.Types.Mixed }, { versionKey: false });
 radarSchema.index({ d: 1 });
 const RadarKey = mongoose.models.DemoRadarKey || mongoose.model('DemoRadarKey', radarSchema, 'demo_radar_keys');
 const windowStart = () => new Date(Date.now() - WINDOW_DAYS * DAY);

@@ -848,6 +848,13 @@ async function historyAudienceStep(user, since, totals) {
       }
     }
   }
+  // Safety: an empty result while clients are in market means the history is
+  // broken, not that everyone stopped shopping - never clear signals on that
+  const hitCount = Object.values(runs).reduce((n, r) => n + Object.keys(r.hits).length, 0);
+  if (!hitCount) {
+    const inMarket = await Owner.countDocuments({ accountId: user._id, inMarketNow: true });
+    if (inMarket >= 5) throw new Error(`0 matches from the shopper history while ${inMarket} clients are in market - signals left unchanged`);
+  }
   s.audienceRuns = runs;
   s.audienceIdx = list.length;
   s.audiencePage = 0;

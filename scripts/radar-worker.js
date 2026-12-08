@@ -133,16 +133,20 @@ async function main() {
     const prev = await col.find({ _id: { $regex: '^run:' }, phase: 'done', day: { $lt: day }, download: { $exists: true } }).sort({ day: -1 }).limit(1).next();
     const totals = {};
     const problems = [];
+    const retry = []; // audiences to download again on the next hourly run
     for (const aud of auds) {
       const t = (prog[aud.id] && prog[aud.id].total) || 0;
       totals[aud.id] = t;
       const before = prev && prev.download && prev.download[aud.id] && prev.download[aud.id].total;
-      if (!t) problems.push(`${aud.name}: 0 records`);
-      else if (before && t < before * MIN_RATIO) problems.push(`${aud.name}: ${t} records vs ${before} last run`);
+      if (!t) { problems.push(`${aud.name}: 0 records`); retry.push(aud.id); }
+      else if (before && t < before * MIN_RATIO) { problems.push(`${aud.name}: ${t} records vs ${before} last run`); retry.push(aud.id); }
     }
     if (problems.length) {
-      await setStatus(runId, { phase: 'failed', error: 'Download check failed: ' + problems.join('; ') });
-      log('STOPPED - download check failed, clients NOT updated:', problems.join('; '));
+      // AudienceLab may still be rebuilding these audiences: forget their pages so the
+      // next hourly run (until 9am) downloads them again instead of re-checking the same data
+      for (const id of retry) delete prog[id];
+      await setStatus(runId, { phase: 'failed', download: prog, error: 'Download check failed (will re-download next hour): ' + problems.join('; '), failedChecks: (st.failedChecks || 0) + 1 });
+      log('STOPPED - download check failed, clients NOT updated, will retry:', problems.join('; '));
       process.exitCode = 2;
       return;
     }

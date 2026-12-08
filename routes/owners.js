@@ -367,15 +367,58 @@ function cronAuthorized(req) {
   return got.length === want.length && crypto.timingSafeEqual(got, want);
 }
 
+// Where the cron re-calls itself to keep going. Must be a custom domain:
+// the *.vercel.app deployment URLs sit behind Vercel SSO protection.
+const CRON_SELF_URL = process.env.CRON_SELF_URL || 'https://my.emilytix.com/owners/cron';
+
+// Start the next cron call without waiting for it to finish. Vercel caps one
+// function call at 300s, so a long run continues in a fresh call instead.
+async function chainCron(hop) {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), 4000);
+  try {
+    await fetch(CRON_SELF_URL + '?hop=' + hop, {
+      headers: { authorization: 'Bearer ' + process.env.CRON_SECRET },
+      signal: ctrl.signal
+    });
+  } catch (_) { /* aborting after the request is sent is expected */ }
+  clearTimeout(t);
+}
+
 router.get('/cron', async (req, res) => {
   if (!cronAuthorized(req)) return res.status(401).json({ ok: false });
+  const hop = parseInt(req.query.hop, 10) || 0;
   const deadline = Date.now() + 240000;
   const results = [];
+  let clientsPending = false;
   try {
+    // 1) Client accounts FIRST, so demo work can never starve them.
+    // Demo accounts run from the dealer's browser, not the daily cron (data cost)
+    const accounts = await User.find({ 'owners.enabled': true, 'demo.isDemo': { $ne: true } });
+    for (const u of accounts) {
+      const st = u.ownersSync || {};
+      // Several cron calls a day continue one run; once today's run is done, the rest skip
+      if ((!st.phase || st.phase === 'idle') && st.lastCompletedAt && Date.now() - new Date(st.lastCompletedAt) < 12 * 3600000) {
+        results.push({ account: u.name, phase: 'idle', done: true, skipped: 'already synced today' });
+        continue;
+      }
+      if (Date.now() > deadline) { clientsPending = true; results.push({ account: u.name, done: false, waiting: 'next call' }); continue; }
+      let r = { done: false };
+      while (!r.done && !r.error && Date.now() < deadline) r = await owners.runStep(u, Math.min(deadline, Date.now() + 60000));
+      // Keep going in the next call unless this account hit a hard error
+      if (!r.done && !r.error) clientsPending = true;
+      results.push({ account: u.name, phase: r.phase, done: r.done, error: r.error || '' });
+    }
+
+    // 2) Demo housekeeping with whatever time is left
     const purged = await demo.purgeExpired();
     if (purged) results.push({ account: 'expired demos', deleted: purged });
-    // Shared in-market cache for demos: at most 2 minutes per cron call
-    results.push({ account: 'demo cache', status: await demoCache.refresh(Math.min(deadline - 60000, Date.now() + 120000)) });
+    if (Date.now() < deadline - 30000) {
+      // Shared in-market cache for demos: at most 2 minutes per cron call
+      results.push({ account: 'demo cache', status: await demoCache.refresh(Math.min(deadline, Date.now() + 120000)) });
+    } else {
+      results.push({ account: 'demo cache', status: 'skipped this call (client sync used the time)' });
+    }
     // Demo scans the dealer left before they finished (or that waited for the cache)
     const pendingDemos = await User.find({ 'demo.isDemo': true, 'demo.uploadedAt': { $ne: null }, 'demo.lastResult.at': null });
     for (const u of pendingDemos) {
@@ -389,18 +432,12 @@ router.get('/cron', async (req, res) => {
       }
       results.push({ account: 'demo ' + u.email, done: r.done });
     }
-    // Demo accounts run from the dealer's browser, not the daily cron (data cost)
-    const accounts = await User.find({ 'owners.enabled': true, 'demo.isDemo': { $ne: true } });
-    for (const u of accounts) {
-      const st = u.ownersSync || {};
-      // Several cron calls a day continue one run; once today's run is done, the rest skip
-      if ((!st.phase || st.phase === 'idle') && st.lastCompletedAt && Date.now() - new Date(st.lastCompletedAt) < 12 * 3600000) {
-        results.push({ account: u.name, phase: 'idle', done: true, skipped: 'already synced today' });
-        continue;
-      }
-      let r = { done: false };
-      while (!r.done && Date.now() < deadline) r = await owners.runStep(u, Math.min(deadline, Date.now() + 60000));
-      results.push({ account: u.name, phase: r.phase, done: r.done, error: r.error || '' });
+
+    // 3) No time limit on the daily client run: if any client isn't finished,
+    // start the next call right away instead of waiting for tomorrow.
+    if (clientsPending) {
+      results.push({ chained: hop + 1 });
+      await chainCron(hop + 1);
     }
     console.log('Owners cron:', JSON.stringify(results));
     res.json({ ok: true, results });

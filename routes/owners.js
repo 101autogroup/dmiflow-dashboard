@@ -385,6 +385,28 @@ async function chainCron(hop) {
   clearTimeout(t);
 }
 
+// Radar worker status for the watchdog (no customer data: phase, times, counts)
+router.get('/worker-status', async (req, res) => {
+  try {
+    const day = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' });
+    const st = await require('mongoose').connection.collection('radar_worker').findOne({ _id: 'run:' + day });
+    const dl = (st && st.download) || {};
+    const res_ = (st && st.results) || {};
+    res.json({
+      day,
+      ok: !!(st && st.phase === 'done' && !(st.errors || []).length),
+      phase: (st && st.phase) || 'not started',
+      startedAt: st && st.startedAt, downloadedAt: st && st.downloadedAt, finishedAt: st && st.finishedAt,
+      audiences: Object.keys(dl).length,
+      records: Object.values(dl).reduce((n, a) => n + (a.total || 0), 0),
+      clientsDone: Object.values(res_).filter(r => r.done).length,
+      error: (st && (st.error || st.lastError || (st.errors || []).join('; '))) || ''
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
 router.get('/cron', async (req, res) => {
   if (!cronAuthorized(req)) return res.status(401).json({ ok: false });
   const hop = parseInt(req.query.hop, 10) || 0;
@@ -394,7 +416,9 @@ router.get('/cron', async (req, res) => {
   try {
     // 1) Client accounts FIRST, so demo work can never starve them.
     // Demo accounts run from the dealer's browser, not the daily cron (data cost)
-    const accounts = await User.find({ 'owners.enabled': true, 'demo.isDemo': { $ne: true } });
+    // With the radar worker (server) on, it owns the client sync: skip it here
+    const accounts = process.env.RADAR_WORKER === '1' ? [] : await User.find({ 'owners.enabled': true, 'demo.isDemo': { $ne: true } });
+    if (process.env.RADAR_WORKER === '1') results.push({ account: 'clients', skipped: 'radar worker runs the client sync' });
     for (const u of accounts) {
       const st = u.ownersSync || {};
       // Several cron calls a day continue one run; once today's run is done, the rest skip

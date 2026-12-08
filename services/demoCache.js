@@ -80,7 +80,8 @@ async function storeRecords(records, aud, totals) {
       const id = h(k);
       if (seen.has(id)) continue;
       seen.add(id);
-      const update = { $max: { d: now, hi }, $min: { f: now }, $addToSet: { t: aud.topic || 'Car shopping', ds: day } };
+      // la.<audienceId>: last time seen in that audience (lets clients match the history per audience)
+      const update = { $max: { d: now, hi, ['la.' + aud.id]: now }, $min: { f: now }, $addToSet: { t: aud.topic || 'Car shopping', ds: day } };
       if (z) update.$set = { z };
       ops.push({ updateOne: { filter: { _id: id }, update, upsert: true } });
     }
@@ -322,4 +323,4 @@ async function matchRadar(user) {
   return { checked: owners.length, inMarket, possible, ready: true };
 }
 
-module.exports = { refresh, refreshLegacy, loadRadar, ready, matchOwners, state, audienceId, storeRecords, isRadarSource, radarInfo, radarReady, WINDOW_DAYS, RETAIN_DAYS };
+module.exports = { hashKey: h, RadarKey, CacheState, refresh, refreshLegacy, loadRadar, ready, matchOwners, state, audienceId, storeRecords, isRadarSource, radarInfo, radarReady, WINDOW_DAYS, RETAIN_DAYS };

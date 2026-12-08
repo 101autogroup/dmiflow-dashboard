@@ -680,7 +680,48 @@ async function sendDigest(user) {
  * Work on the account's run until `deadline` (ms timestamp). Returns
  * { phase, done, message }. Safe to call repeatedly.
  */
-async function runStep(user, deadline) {
+/**
+ * Audience phase from the saved shopper history instead of paging AudienceLab.
+ * Used by the radar worker after it has downloaded every audience for today:
+ * a client's owners are looked up by hashed key, a hit counts for an audience
+ * when that key was seen in it since `since` (the start of today's download).
+ */
+async function historyAudienceStep(user, since, totals) {
+  const demoCache = require('./demoCache');
+  const s = user.ownersSync;
+  const list = audienceList(user);
+  const idx = await keyIndex(user);
+  const byHash = new Map([...idx.keys()].map(k => [demoCache.hashKey(k), k]));
+  const hashes = [...byHash.keys()];
+  const runs = {};
+  for (const aud of list) runs[aud.id] = { records: (totals && totals[aud.id]) || 0, hits: {} };
+  const sinceMs = new Date(since).getTime();
+  for (let i = 0; i < hashes.length; i += 2000) {
+    const docs = await demoCache.RadarKey.find({ _id: { $in: hashes.slice(i, i + 2000) }, d: { $gte: new Date(since) } }).select('_id la').lean();
+    for (const doc of docs) {
+      const key = byHash.get(doc._id);
+      for (const aud of list) {
+        const at = doc.la && doc.la[aud.id];
+        if (!at || new Date(at).getTime() < sinceMs) continue;
+        for (const o of idx.get(key) || []) {
+          const graceEnd = o.soldAt ? new Date(o.soldAt).getTime() + IN_MARKET_GRACE_DAYS * DAY : 0;
+          if (Date.now() <= graceEnd) continue;
+          const id = String(o._id), hits = runs[aud.id].hits;
+          if (!hits[id] || mk.keyRank(key) < mk.keyRank(hits[id])) hits[id] = key;
+        }
+      }
+    }
+  }
+  s.audienceRuns = runs;
+  s.audienceIdx = list.length;
+  s.audiencePage = 0;
+  s.audienceTotalPages = 0;
+  user.markModified('ownersSync');
+}
+
+// opts.historySince: match against the saved shopper history (radar worker)
+// instead of paging AudienceLab; opts.totals: { audienceId: records downloaded }
+async function runStep(user, deadline, opts = {}) {
   const s = user.ownersSync;
   const notes = [];
   const save = async () => { s.lastStepAt = new Date(); user.markModified('ownersSync'); await user.save(); };
@@ -724,7 +765,9 @@ async function runStep(user, deadline) {
         notes.push(await matchWebsite(user));
         s.phase = audienceList(user).length && al.configured() ? 'audience' : 'finish';
       } else if (s.phase === 'audience') {
-        const finished = await audienceStep(user);
+        let finished;
+        if (opts.historySince) { await historyAudienceStep(user, opts.historySince, opts.totals); finished = true; }
+        else finished = await audienceStep(user);
         if (finished) { notes.push(await finalizeAudience(user)); s.phase = 'finish'; }
       } else if (s.phase === 'finish') {
         await rollup(user);

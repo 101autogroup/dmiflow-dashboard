@@ -47,6 +47,19 @@ async function pageWithRetry(audId, page) {
   }
 }
 
+/** Retry any step through database or network blips (e.g. an Atlas upgrade or failover), up to ~30 min. */
+async function steady(label, fn) {
+  for (let attempt = 1; ; attempt++) {
+    try { return await fn(); }
+    catch (e) {
+      if (attempt >= 12) throw e;
+      const wait = Math.min(300000, 15000 * attempt);
+      log(`  ${label} failed (${String(e.message).slice(0, 120)}), retry ${attempt}/11 in ${wait / 1000}s`);
+      await sleep(wait);
+    }
+  }
+}
+
 async function acquireLock() {
   const now = new Date();
   const r = await col.findOneAndUpdate(
@@ -55,6 +68,16 @@ async function acquireLock() {
     { upsert: false, returnDocument: 'after' }
   ).catch(() => null);
   if (r && (r.value || r._id)) return true;
+  const cur = await col.findOne({ _id: 'lock' });
+  if (cur && cur.host === os.hostname() && cur.pid !== process.pid) {
+    let alive = true;
+    try { process.kill(cur.pid, 0); } catch (_) { alive = false; }
+    if (!alive) {
+      await col.updateOne({ _id: 'lock' }, { $set: { until: new Date(now.getTime() + LOCK_HOURS * 3600000), pid: process.pid, at: now } });
+      log(`Took over a stale lock from pid ${cur.pid}`);
+      return true;
+    }
+  }
   // first run ever: create the lock doc
   try { await col.insertOne({ _id: 'lock', until: new Date(now.getTime() + LOCK_HOURS * 3600000), host: os.hostname(), pid: process.pid, at: now }); return true; }
   catch (_) { return false; }
@@ -97,11 +120,11 @@ async function main() {
         p.total = r.total || 0;
         p.totalPages = r.totalPages || 0;
         const last = !r.records || !r.records.length || !r.totalPages || page >= r.totalPages;
-        await demoCache.storeRecords(r.records, aud, { total: p.total, done: last });
+        await steady('save page ' + page, () => demoCache.storeRecords(r.records, aud, { total: p.total, done: last }));
         p.page = page;
         p.done = last;
         prog[aud.id] = { ...p, name: aud.name };
-        await setStatus(runId, { download: prog });
+        await steady('save progress', () => setStatus(runId, { download: prog }));
         if (page % 10 === 0 || last) log(`    page ${page}/${p.totalPages} (${p.total.toLocaleString()} records)`);
       }
     }
@@ -132,7 +155,7 @@ async function main() {
       if (results[u._id] && results[u._id].done) continue;
       log(`  ${u.name}: sync`);
       let r = { done: false };
-      while (!r.done) r = await owners.runStep(u, Date.now() + 10 * 60000, { historySince: startedAt, totals });
+      while (!r.done) r = await steady(u.name + ' sync step', () => owners.runStep(u, Date.now() + 10 * 60000, { historySince: startedAt, totals }));
       results[u._id] = { name: u.name, done: true, error: r.error || '', summary: (r.message || '').slice(-300), at: new Date() };
       await setStatus(runId, { results });
       log(`  ${u.name}: ${r.error ? 'ERROR ' + r.error : 'done'} - ${(r.message || '').slice(-200)}`);
@@ -145,8 +168,8 @@ async function main() {
     await setStatus(runId, { lastError: e.message.slice(0, 500), lastErrorAt: new Date() });
     process.exitCode = 1;
   } finally {
-    await releaseLock();
-    await mongoose.disconnect();
+    await releaseLock().catch(() => {});
+    await mongoose.disconnect().catch(() => {});
   }
 }
 

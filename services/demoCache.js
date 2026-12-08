@@ -52,7 +52,11 @@ function audienceId() { return process.env.DEMO_AUDIENCE_ID || DEFAULT_AUDIENCE_
 // no extra AudienceLab cost. hi = seen in a high-intent audience at least once.
 const WINDOW_DAYS = Number(process.env.DEMO_WINDOW_DAYS) || 7;
 // hi: seen in a high-intent audience · d: last seen · f: first seen · t: audience topics (New cars, Leases...)
-const radarSchema = new mongoose.Schema({ _id: String, hi: Boolean, d: Date, f: Date, t: [String] }, { versionKey: false });
+// Shopper history: every key downloaded is kept this long (hashed only, no
+// readable contact info), then deleted. Demos still only match the last WINDOW_DAYS.
+const RETAIN_DAYS = Number(process.env.SHOPPER_HISTORY_DAYS) || 90;
+// ds: days seen (YYYY-MM-DD, Pacific) - z: ZIP5 of the shopper, when the record has one
+const radarSchema = new mongoose.Schema({ _id: String, hi: Boolean, d: Date, f: Date, t: [String], ds: [String], z: String }, { versionKey: false });
 radarSchema.index({ d: 1 });
 const RadarKey = mongoose.models.DemoRadarKey || mongoose.model('DemoRadarKey', radarSchema, 'demo_radar_keys');
 const windowStart = () => new Date(Date.now() - WINDOW_DAYS * DAY);
@@ -66,14 +70,19 @@ function isRadarSource(audiences) {
 async function storeRecords(records, aud, totals) {
   const now = new Date();
   const hi = aud.tier !== 'medium';
+  const day = now.toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' }); // YYYY-MM-DD
   const ops = [];
   const seen = new Set();
   for (const rec of records || []) {
-    for (const k of mk.keysFromRecord(rec)) {
+    const parts = mk.partsFromRecord(rec);
+    const z = mk.zip5(parts.zips[0] || (parts.addresses[0] && parts.addresses[0].zip));
+    for (const k of mk.buildKeys(parts)) {
       const id = h(k);
       if (seen.has(id)) continue;
       seen.add(id);
-      ops.push({ updateOne: { filter: { _id: id }, update: { $max: { d: now, hi }, $min: { f: now }, $addToSet: { t: aud.topic || 'Car shopping' } }, upsert: true } });
+      const update = { $max: { d: now, hi }, $min: { f: now }, $addToSet: { t: aud.topic || 'Car shopping', ds: day } };
+      if (z) update.$set = { z };
+      ops.push({ updateOne: { filter: { _id: id }, update, upsert: true } });
     }
   }
   for (let i = 0; i < ops.length; i += 2000) await RadarKey.bulkWrite(ops.slice(i, i + 2000), { ordered: false });
@@ -157,11 +166,13 @@ async function ready() {
  * calls; one full pass per day. Returns a short status string.
  */
 async function refresh(deadline) {
-  const pruned = await RadarKey.deleteMany({ d: { $lt: windowStart() } });
+  // Shopper history keeps RETAIN_DAYS; only keys not seen in that long are deleted
+  const pruned = await RadarKey.deleteMany({ d: { $lt: new Date(Date.now() - RETAIN_DAYS * DAY) } });
   const load = await CacheState.collection.findOne({ _id: 'radarload' });
   if (await radarReady() && !(load && !load.finishedAt)) {
     const info = await radarInfo();
-    return `demo uses NCS Radar keys (${info.shoppers.toLocaleString()} shoppers, last ${WINDOW_DAYS} days; ${pruned.deletedCount || 0} old keys removed)`;
+    const kept = await RadarKey.estimatedDocumentCount();
+    return `demo uses NCS Radar keys (${info.shoppers.toLocaleString()} shoppers, last ${WINDOW_DAYS} days); history ${kept.toLocaleString()} keys over ${RETAIN_DAYS} days, ${pruned.deletedCount || 0} expired removed`;
   }
   return loadRadar(deadline);
 }
@@ -311,4 +322,4 @@ async function matchRadar(user) {
   return { checked: owners.length, inMarket, possible, ready: true };
 }
 
-module.exports = { refresh, refreshLegacy, loadRadar, ready, matchOwners, state, audienceId, storeRecords, isRadarSource, radarInfo, radarReady, WINDOW_DAYS };
+module.exports = { refresh, refreshLegacy, loadRadar, ready, matchOwners, state, audienceId, storeRecords, isRadarSource, radarInfo, radarReady, WINDOW_DAYS, RETAIN_DAYS };

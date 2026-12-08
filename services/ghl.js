@@ -4,6 +4,7 @@
  * Auth: a Private Integration token for the sub-account, in GHL_API_TOKEN.
  * Scopes: opportunities.readonly, contacts.readonly (import);
  *         contacts.write, opportunities.write (Re-Active push to GHL);
+ *         conversations.readonly (optional: skip clients messaged recently);
  *         conversations/message.write (optional daily digest email).
  */
 const BASE = 'https://services.leadconnectorhq.com';
@@ -78,6 +79,31 @@ async function getContact(contactId) {
   return r.contact || null;
 }
 
+/** Open opportunities for one contact, in any pipeline. */
+async function openOpportunitiesForContact(locationId, contactId) {
+  const r = await ghl('/opportunities/search', { location_id: locationId, contact_id: contactId, status: 'open', limit: 100 });
+  return (r.opportunities || []).filter(o => !o.contactId || o.contactId === contactId || (o.contact && o.contact.id === contactId));
+}
+
+/** Time of the newest message (any channel, either direction) with a contact, or 0. Needs conversations.readonly. */
+async function lastMessageAt(locationId, contactId) {
+  const r = await ghl('/conversations/search', { locationId, contactId, limit: 20 });
+  let last = 0;
+  for (const c of r.conversations || []) {
+    const t = typeof c.lastMessageDate === 'number' ? c.lastMessageDate : new Date(c.lastMessageDate || 0).getTime();
+    if (t > last) last = t;
+  }
+  return last;
+}
+
+/** DND on the contact: everything, or calls/texts. */
+function isDnd(contact) {
+  if (!contact) return false;
+  if (contact.dnd === true) return true;
+  const d = contact.dndSettings || {};
+  return ['Call', 'SMS'].some(k => d[k] && String(d[k].status || '').toLowerCase() === 'active');
+}
+
 // ---------------------------------------------------------------- writes
 
 /**
@@ -118,6 +144,7 @@ async function sendEmail(contactId, subject, html) {
 
 module.exports = {
   getPipelines, findPipeline, listOpportunities, getContact,
+  openOpportunitiesForContact, lastMessageAt, isDnd,
   findContact, upsertContact, addTags, addNote, upsertOpportunity, sendEmail,
   configured: () => !!process.env.GHL_API_TOKEN
 };

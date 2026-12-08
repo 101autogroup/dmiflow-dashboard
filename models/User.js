@@ -61,7 +61,16 @@ const userSchema = new mongoose.Schema({
     reactivePipelineName: { type: String, default: 'Re-Active Clients', trim: true },
     reactiveTag: { type: String, default: 'RE-ACTIVE CLIENT', trim: true },
     // Daily email listing the clients pushed in that run (sent through GHL)
-    digestEmail: { type: String, default: '', trim: true }
+    digestEmail: { type: String, default: '', trim: true },
+    // Contact-frequency rules for the GHL push (adjustable in Settings)
+    // no signals count, and no push, for this many days after the person's latest purchase
+    saleBlackoutDays: { type: Number, default: 90 },
+    // a person is pushed again at most once per this many days
+    pushCooldownDays: { type: Number, default: 90 },
+    // and at most this many times in any 12 months
+    maxPushesPerYear: { type: Number, default: 2 },
+    // skip anyone with an open opportunity elsewhere in GHL, or a GHL message within this many days
+    skipIfContactedDays: { type: Number, default: 30 }
   },
   // Progress of the resumable owners job (see services/owners.js)
   ownersSync: {
@@ -86,7 +95,14 @@ const userSchema = new mongoose.Schema({
     pushStageId: { type: String, default: '' },
     pushed: { type: Number, default: 0 },
     pushFailed: { type: Number, default: 0 },
-    notInGhl: { type: Number, default: 0 }
+    notInGhl: { type: Number, default: 0 },
+    // reason -> count of clients the contact rules held back this run
+    pushSkipped: { type: mongoose.Schema.Types.Mixed, default: {} },
+    // pipeline ids whose open opportunities don't count as "being worked" (sold + re-active)
+    pushOwnPipelines: { type: [String], default: [] },
+    pushSoldStage: { type: String, default: '' },
+    // the token can't read conversations: the recent-message check is skipped this run
+    convCheckOff: { type: Boolean, default: false }
   },
   // Accounts created automatically from onboarding (routes/provision.js)
   company: { type: String, default: '', trim: true },

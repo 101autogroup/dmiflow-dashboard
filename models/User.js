@@ -92,6 +92,15 @@ const userSchema = new mongoose.Schema({
   company: { type: String, default: '', trim: true },
   ghlContactId: { type: String, default: '', trim: true },
   provisionedBy: { type: String, default: '' },
+  // Free 30-day Buyer Radar sign-up from the hidden /start link (routes/freeTrial.js)
+  trial: {
+    isTrial: { type: Boolean, default: false },
+    startedAt: Date,
+    endsAt: Date,
+    title: { type: String, default: '' },
+    phone: { type: String, default: '' },
+    product: { type: String, default: '' }
+  },
   // One-time "set your password" link: sha256 of the token, and when it expires
   setupTokenHash: { type: String, default: '' },
   setupTokenExpires: Date,

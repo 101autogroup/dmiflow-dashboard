@@ -410,11 +410,57 @@ router.get('/worker-status', async (req, res) => {
       audiences: Object.keys(dl).length,
       records: Object.values(dl).reduce((n, a) => n + (a.total || 0), 0),
       clientsDone: Object.values(res_).filter(r => r.done).length,
-      error: (st && (st.error || st.lastError || (st.errors || []).join('; '))) || ''
+      error: (st && (st.error || st.lastError || (st.errors || []).join('; '))) || '',
+      detail: {
+        download: Object.values(dl).map(a => ({ name: a.name || '', page: a.page || 0, totalPages: a.totalPages || 0, total: a.total || 0, done: !!a.done })),
+        clients: Object.values(res_).map(r => ({ name: r.name || '', done: !!r.done, error: r.error || '', summary: r.summary || '' }))
+      }
     });
   } catch (err) {
     res.status(500).json({ ok: false, error: err.message });
   }
+});
+
+// Radar worker status page (admin): progress bars, refreshes every 10s
+router.get('/worker', requireAdmin, (req, res) => {
+  res.type('html').send(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Radar worker - Emilytix</title><style>
+body{margin:0;background:#0f1115;color:#e8e8ea;font:15px/1.4 -apple-system,Segoe UI,Roboto,sans-serif;padding:20px;max-width:760px;margin:auto}
+h1{font-size:20px;margin:0 0 4px}.muted{color:#8b8f98;font-size:13px}
+.card{background:#171a21;border:1px solid #262a33;border-radius:12px;padding:16px;margin:14px 0}
+.steps{display:flex;gap:6px;margin-top:10px}.step{flex:1;text-align:center;padding:8px 4px;border-radius:8px;background:#232731;color:#8b8f98;font-size:13px}
+.step.done{background:#1f3b2a;color:#7ee2a0}.step.now{background:#f59e0b;color:#111;font-weight:600}.step.bad{background:#4a1d1d;color:#ff9b9b}
+.row{margin:12px 0}.row .top{display:flex;justify-content:space-between;font-size:14px}
+.bar{height:10px;background:#262a33;border-radius:6px;overflow:hidden;margin-top:6px}.fill{height:100%;background:#f59e0b;transition:width .4s}.fill.ok{background:#22c55e}
+.big{font-size:28px;font-weight:700}.err{color:#ff9b9b;white-space:pre-wrap}.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+</style></head><body>
+<h1>Buyer Radar - daily worker</h1><div class="muted" id="sub">Loading...</div>
+<div class="card"><div class="steps" id="steps"></div><div class="row"><div class="top"><span>Overall download</span><span id="pct"></span></div><div class="bar"><div class="fill" id="all" style="width:0"></div></div></div></div>
+<div class="card grid"><div><div class="muted">Shoppers downloaded</div><div class="big" id="recs">-</div></div><div><div class="muted">Audiences</div><div class="big" id="auds">-</div></div><div><div class="muted">Clients updated</div><div class="big" id="cl">-</div></div></div>
+<div class="card"><b>Audiences</b><div id="list"></div></div>
+<div class="card"><b>Clients</b><div id="clients" class="muted">Waiting for download</div></div>
+<div class="card err" id="err" style="display:none"></div>
+<script>
+const t=d=>d?new Date(d).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'}):'';
+async function load(){try{
+const s=await (await fetch('/owners/worker-status',{cache:'no-store'})).json();
+const order=['download','update','done'];const failed=s.phase==='failed';const i=order.indexOf(s.phase);
+document.getElementById('steps').innerHTML=['Download','Check','Update clients','Done'].map((n,k)=>{
+ const pos=s.phase==='done'?4:s.phase==='update'?2:s.phase==='download'?0:-1;
+ let c=k<pos?'done':k===pos?'now':'';if(failed&&k===1)c='bad';if(s.phase==='done')c='done';return '<div class="step '+c+'">'+n+'</div>'}).join('');
+const dl=(s.detail&&s.detail.download)||[];let pg=0,tp=0;
+document.getElementById('list').innerHTML=dl.map(a=>{const p=a.totalPages?Math.min(100,Math.round(a.page/a.totalPages*100)):0;pg+=a.page;tp+=a.totalPages||0;
+ return '<div class="row"><div class="top"><span>'+a.name.replace('NCS Radar - ','')+'</span><span class="muted">'+(a.done?'done':'page '+a.page+'/'+(a.totalPages||'?'))+' - '+a.total.toLocaleString()+'</span></div><div class="bar"><div class="fill '+(a.done?'ok':'')+'" style="width:'+(a.done?100:p)+'%"></div></div></div>'}).join('')||'<div class="muted">Not started yet</div>';
+const all=s.phase==='done'||s.phase==='update'?100:(tp?Math.round(pg/tp*100):0);
+document.getElementById('all').style.width=all+'%';document.getElementById('all').className='fill'+(all===100?' ok':'');
+document.getElementById('pct').textContent=all+'%'+(s.phase==='download'?' (more audiences may follow)':'');
+document.getElementById('recs').textContent=(s.records||0).toLocaleString();document.getElementById('auds').textContent=s.audiences||0;document.getElementById('cl').textContent=s.clientsDone||0;
+const cl=(s.detail&&s.detail.clients)||[];if(cl.length)document.getElementById('clients').innerHTML=cl.map(c=>'<div class="row"><b>'+c.name+'</b> - '+(c.error?'<span class="err">'+c.error+'</span>':(c.done?'done':'running'))+'<div class="muted">'+(c.summary||'')+'</div></div>').join('');
+document.getElementById('sub').textContent=s.day+' - '+(s.phase==='not started'?'not started yet (runs 3-9am Pacific)':'started '+t(s.startedAt)+(s.finishedAt?' - finished '+t(s.finishedAt):''))+' - refreshes every 10s';
+const e=document.getElementById('err');e.style.display=s.error?'block':'none';e.textContent=s.error||'';
+}catch(x){document.getElementById('sub').textContent='Could not load status: '+x.message}}
+load();setInterval(load,10000);
+</script></body></html>`);
 });
 
 router.get('/cron', async (req, res) => {

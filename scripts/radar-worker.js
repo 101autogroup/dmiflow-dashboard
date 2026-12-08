@@ -160,6 +160,23 @@ async function main() {
       await setStatus(runId, { results });
       log(`  ${u.name}: ${r.error ? 'ERROR ' + r.error : 'done'} - ${(r.message || '').slice(-200)}`);
     }
+    // ---------------------------------------------------------------- 4. outcome log
+    const outcomes = require('../services/outcomes');
+    const outStats = st.outcomes || {};
+    for (const u of accounts) {
+      if (outStats[u._id]) continue;
+      try {
+        const fresh = await User.findById(u._id);
+        const o = await steady(u.name + ' outcomes', () => outcomes.track(fresh));
+        outStats[u._id] = { name: u.name, ...o };
+        log(`  ${u.name} outcomes: ${JSON.stringify(o)}`);
+      } catch (e) {
+        outStats[u._id] = { name: u.name, error: e.message.slice(0, 200) };
+        log(`  ${u.name} outcomes ERROR: ${e.message}`);
+      }
+      await setStatus(runId, { outcomes: outStats });
+    }
+
     const errors = Object.values(results).filter(x => x.error);
     await setStatus(runId, { phase: 'done', finishedAt: new Date(), errors: errors.map(e => `${e.name}: ${e.error}`) });
     log('Finished');

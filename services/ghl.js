@@ -74,6 +74,12 @@ async function listOpportunities(locationId, pipelineId, stageId) {
   return all.filter(o => o && o.id && !seen.has(o.id) && seen.add(o.id) && (!stageId || o.pipelineStageId === stageId));
 }
 
+/** One opportunity by id (stage, status), or null if deleted. */
+async function getOpportunity(id) {
+  try { const r = await ghl('/opportunities/' + encodeURIComponent(id)); return r.opportunity || null; }
+  catch (e) { if (/ 404|not found/i.test(e.message)) return null; throw e; }
+}
+
 async function getContact(contactId) {
   const r = await ghl('/contacts/' + encodeURIComponent(contactId));
   return r.contact || null;
@@ -143,7 +149,7 @@ async function sendEmail(contactId, subject, html) {
 }
 
 module.exports = {
-  getPipelines, findPipeline, listOpportunities, getContact,
+  getPipelines, findPipeline, listOpportunities, getContact, getOpportunity,
   openOpportunitiesForContact, lastMessageAt, isDnd,
   findContact, upsertContact, addTags, addNote, upsertOpportunity, sendEmail,
   configured: () => !!process.env.GHL_API_TOKEN

@@ -411,6 +411,12 @@ router.get('/worker-status', async (req, res) => {
       records: Object.values(dl).reduce((n, a) => n + (a.total || 0), 0),
       clientsDone: Object.values(res_).filter(r => r.done).length,
       error: (st && (st.error || st.lastError || (st.errors || []).join('; '))) || '',
+      outcomes: await (async () => {
+        try {
+          const acc = await User.findOne({ 'owners.enabled': true, 'demo.isDemo': { $ne: true } }).select('_id name').lean();
+          return acc ? { account: acc.name, ...(await require('../services/outcomes').funnel(acc._id)) } : null;
+        } catch (_) { return null; }
+      })(),
       detail: {
         download: Object.values(dl).map(a => ({ name: a.name || '', page: a.page || 0, totalPages: a.totalPages || 0, total: a.total || 0, done: !!a.done })),
         clients: Object.values(res_).map(r => ({ name: r.name || '', done: !!r.done, error: r.error || '', summary: r.summary || '' }))
@@ -439,6 +445,7 @@ h1{font-size:20px;margin:0 0 4px}.muted{color:#8b8f98;font-size:13px}
 <div class="card grid"><div><div class="muted">Shoppers downloaded</div><div class="big" id="recs">-</div></div><div><div class="muted">Audiences</div><div class="big" id="auds">-</div></div><div><div class="muted">Clients updated</div><div class="big" id="cl">-</div></div></div>
 <div class="card"><b>Audiences</b><div id="list"></div></div>
 <div class="card"><b>Clients</b><div id="clients" class="muted">Waiting for download</div></div>
+<div class="card"><b>Outcomes (all time)</b> <span class="muted" id="oacc"></span><div class="grid" id="funnel" style="margin-top:10px"></div><div class="muted" id="ofoot" style="margin-top:8px"></div></div>
 <div class="card err" id="err" style="display:none"></div>
 <script>
 const t=d=>d?new Date(d).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'}):'';
@@ -457,6 +464,9 @@ document.getElementById('pct').textContent=all+'%'+(s.phase==='download'?' (more
 document.getElementById('recs').textContent=(s.records||0).toLocaleString();document.getElementById('auds').textContent=s.audiences||0;document.getElementById('cl').textContent=s.clientsDone||0;
 const cl=(s.detail&&s.detail.clients)||[];if(cl.length)document.getElementById('clients').innerHTML=cl.map(c=>'<div class="row"><b>'+c.name+'</b> - '+(c.error?'<span class="err">'+c.error+'</span>':(c.done?'done':'running'))+'<div class="muted">'+(c.summary||'')+'</div></div>').join('');
 document.getElementById('sub').textContent=s.day+' - '+(s.phase==='not started'?'not started yet (runs 3-9am Pacific)':'started '+t(s.startedAt)+(s.finishedAt?' - finished '+t(s.finishedAt):''))+' - refreshes every 10s';
+const f=s.outcomes;if(f){document.getElementById('oacc').textContent=f.account||'';
+document.getElementById('funnel').innerHTML=[['Matched',f.matched],['High intent',f.highIntent],['Pushed to GHL',f.pushed],['Held back',f.heldBack],['Contacted',f.contacted],['Sold',f.sold]].map(x=>'<div><div class="muted">'+x[0]+'</div><div class="big">'+(x[1]||0)+'</div></div>').join('');
+document.getElementById('ofoot').textContent='Still watching '+(f.watching||0)+' - no sale '+(f.noSale||0)+' - repeat buyers never matched '+(f.repeatSalesUnmatched||0)+(f.avgDaysToSale!=null?' - avg '+f.avgDaysToSale+' days match to sale':'');}
 const e=document.getElementById('err');e.style.display=s.error?'block':'none';e.textContent=s.error||'';
 }catch(x){document.getElementById('sub').textContent='Could not load status: '+x.message}}
 load();setInterval(load,10000);

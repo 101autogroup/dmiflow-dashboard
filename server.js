@@ -130,6 +130,8 @@ app.use('/admin', adminRoutes);
 app.use('/visitors', visitorsRoutes);
 app.use('/owners', ownersRoutes);
 app.use('/demo', demoRoutes);
+// Hidden free 30-day Buyer Radar sign-up (only works with FREE_TRIAL_KEY)
+app.use('/start', require('./routes/freeTrial'));
 
 // Home redirect
 app.get('/', (req, res) => {

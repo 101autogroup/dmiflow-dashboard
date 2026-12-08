@@ -355,7 +355,7 @@
 
   <p class="text-xs text-surface-500 leading-relaxed">
     <b class="text-surface-400">Shopping now</b> means the customer is in a high-intent in-market audience today, matched on their email or phone. <b class="text-surface-400">On your website</b> means your visitor pixel identified them (by email or phone) on your site in the last 30 days. <b class="text-surface-400">Possible</b> means a weaker signal: medium intent, or a match only on name + ZIP or someone at the same home address. Possible clients are never pushed to your CRM. <b class="text-surface-400">Score</b> (0&ndash;100) ranks how likely they are to buy: high intent, several topics, a vehicle page on your site and recent activity all raise it.
-    Website visits in the first 14 days after a sale and in-market data in the first 60 days are ignored, so a new delivery doesn't show as shopping.
+    Signals in the first ${typeof blackoutDays !== 'undefined' ? blackoutDays : 90} days after a customer's latest purchase are ignored, so a new delivery doesn't show as shopping.
     The first in-market date is the day tracking first saw them, not necessarily the day they started shopping.
     Contact these customers only through channels they have agreed to, and follow privacy, email (CAN-SPAM) and calling/texting (TCPA) rules.
   </p>

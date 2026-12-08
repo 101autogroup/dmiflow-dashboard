@@ -93,8 +93,13 @@ const ownerSchema = new mongoose.Schema({
   topics: { type: [String], default: [] },   // topics of active in-market signals
   score: { type: Number, default: 0, index: true }, // 0-100 buyer score
 
-  // Pushed to the account's GHL as a re-active client (tag + note + opportunity), once
+  // Pushed to the account's GHL as a re-active client (tag + note + opportunity).
+  // ghlPushedAt is the latest push; ghlPushes every push (shared by all of a person's sales)
   ghlPushedAt: { type: Date, index: true },
+  ghlPushes: { type: [Date], default: [] },
+  // last time the push rules looked at this client, and why it was held back
+  pushCheckedAt: Date,
+  pushSkipReason: String,
   ghlOppId: String,
   ghlPushError: String,
   ghlPushTries: { type: Number, default: 0 }

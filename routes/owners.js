@@ -180,6 +180,7 @@ router.get('/', requireAuth, async (req, res) => {
 
     res.render('owners/index', {
       title: 'Buyer Radar', esc, notSetUp: false, isAdmin,
+      blackoutDays: owners.rules(account).blackoutDays,
       accounts: accounts.map(a => ({ id: String(a._id), name: a.name, label: a.pixelLabel || '' })),
       accountId: String(account._id),
       accountName: account.name,
@@ -291,6 +292,11 @@ router.get('/settings', requireAdmin, async (req, res) => {
   }
 });
 
+function intIn(v, d, min, max) {
+  const n = parseInt(v, 10);
+  return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : d;
+}
+
 router.post('/settings', requireAdmin, async (req, res) => {
   try {
     const u = await User.findById(req.body.account);
@@ -316,7 +322,11 @@ router.post('/settings', requireAdmin, async (req, res) => {
       ghlPush: pushOn,
       reactivePipelineName: String(req.body.reactivePipelineName || 'Re-Active Clients').trim(),
       reactiveTag: String(req.body.reactiveTag || 'RE-ACTIVE CLIENT').trim(),
-      digestEmail: String(req.body.digestEmail || '').trim().toLowerCase()
+      digestEmail: String(req.body.digestEmail || '').trim().toLowerCase(),
+      saleBlackoutDays: intIn(req.body.saleBlackoutDays, 90, 0, 730),
+      pushCooldownDays: intIn(req.body.pushCooldownDays, 90, 1, 730),
+      maxPushesPerYear: intIn(req.body.maxPushesPerYear, 2, 1, 12),
+      skipIfContactedDays: intIn(req.body.skipIfContactedDays, 30, 0, 365)
     };
     // a different audience means old in-market progress no longer applies
     if (u.ownersSync && u.ownersSync.phase === 'audience') u.ownersSync.phase = 'finish';

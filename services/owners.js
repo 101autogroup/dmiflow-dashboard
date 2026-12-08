@@ -24,16 +24,54 @@ const al = require('./audiencelabApi');
 const mk = require('./matchKeys');
 
 const DAY = 86400000;
-// A visit right after delivery is not "shopping again"
-const WEBSITE_GRACE_DAYS = 14;
-// In-market data lags; ignore it for recent buyers whose intent predates the sale
-const IN_MARKET_GRACE_DAYS = 60;
+// Signals right after a purchase are not "shopping again" (insurance, accessories,
+// lagging in-market data). Default for both; each account sets saleBlackoutDays.
+const SALE_BLACKOUT_DAYS = 90;
+const WEBSITE_GRACE_DAYS = SALE_BLACKOUT_DAYS;
+const IN_MARKET_GRACE_DAYS = SALE_BLACKOUT_DAYS;
 const ENRICH_REFRESH_DAYS = 90;
 const CONTACT_REFRESH_DAYS = 7;
 const MAX_PUSH_TRIES = 3;
 // Only clients whose first buying signal is this recent are pushed to GHL
 const PUSH_WINDOW_DAYS = 3;
 const APP_URL = process.env.APP_URL || 'https://my.emilytix.com';
+
+/** The account's contact-frequency rules, with defaults. */
+function rules(user) {
+  const c = (user && user.owners) || {};
+  const n = (v, d, min, max) => { const x = Number(v); return Number.isFinite(x) && v !== null && v !== '' ? Math.min(max, Math.max(min, Math.round(x))) : d; };
+  return {
+    blackoutDays: n(c.saleBlackoutDays, SALE_BLACKOUT_DAYS, 0, 730),
+    cooldownDays: n(c.pushCooldownDays, 90, 1, 730),
+    maxPerYear: n(c.maxPushesPerYear, 2, 1, 12),
+    contactedDays: n(c.skipIfContactedDays, 30, 0, 365)
+  };
+}
+
+/** Newest purchase date (ms) on one sale record, including earlier purchases merged into it. */
+function saleTime(o) {
+  return Math.max(0, ...[o.soldAt, ...((o.purchases || []).map(p => p.soldAt))].filter(Boolean).map(d => new Date(d).getTime()));
+}
+
+/** Keys that tie a person's sale records together: GHL contact, email, phone. */
+function personKeys(o) {
+  const keys = [];
+  if (o.contactId) keys.push('c:' + o.contactId);
+  if (o.email) keys.push('e:' + String(o.email).toLowerCase());
+  const digits = String(o.phone || '').replace(/\D/g, '').slice(-10);
+  if (digits.length === 10) keys.push('p:' + digits);
+  return keys;
+}
+
+/** ownerId -> newest purchase (ms) by the same person across all their sale records. */
+async function latestSaleIndex(user) {
+  const owners = await Owner.find({ accountId: user._id }).select('_id contactId email phone soldAt purchases').lean();
+  const byKey = new Map();
+  for (const o of owners) { const t = saleTime(o); for (const k of personKeys(o)) byKey.set(k, Math.max(byKey.get(k) || 0, t)); }
+  const out = new Map();
+  for (const o of owners) out.set(String(o._id), Math.max(saleTime(o), ...personKeys(o).map(k => byKey.get(k) || 0)));
+  return out;
+}
 
 function ownerKeys(o) {
   const en = o.enriched || {};
@@ -251,7 +289,10 @@ async function nextEnrich(user) {
 async function keyIndex(user) {
   // Keys are rebuilt here so owners saved before a new key type existed still match
   const owners = await Owner.find({ accountId: user._id })
-    .select('_id soldAt firstName lastName email phone address zip otherEmails otherPhones enriched').lean();
+    .select('_id soldAt purchases contactId firstName lastName email phone address zip otherEmails otherPhones enriched').lean();
+  // grace period runs from the person's newest purchase, on any of their sale records
+  const sales = await latestSaleIndex(user);
+  for (const o of owners) o.latestSale = sales.get(String(o._id)) || saleTime(o);
   const idx = new Map();
   for (const o of owners) for (const k of ownerKeys(o)) {
     if (!idx.has(k)) idx.set(k, []);
@@ -288,7 +329,7 @@ async function matchWebsite(user) {
   for await (const v of cursor) {
     visitors++;
     for (const { owner, key } of lookup(idx, visitorKeys(v))) {
-      const cutoff = owner.soldAt ? new Date(owner.soldAt).getTime() + WEBSITE_GRACE_DAYS * DAY : 0;
+      const cutoff = owner.latestSale ? owner.latestSale + rules(user).blackoutDays * DAY : 0;
       const pages = (v.pages || []).filter(p => p.at && new Date(p.at).getTime() > cutoff)
         .sort((a, b) => new Date(a.at) - new Date(b.at));
       let firstAt = pages.length ? pages[0].at : null;
@@ -374,7 +415,7 @@ async function audienceStep(user) {
   const idxKeys = await keyIndex(user);
   for (const rec of r.records) {
     for (const { owner, key } of lookup(idxKeys, mk.keysFromRecord(rec))) {
-      const graceEnd = owner.soldAt ? new Date(owner.soldAt).getTime() + IN_MARKET_GRACE_DAYS * DAY : 0;
+      const graceEnd = owner.latestSale ? owner.latestSale + rules(user).blackoutDays * DAY : 0;
       if (Date.now() <= graceEnd) continue;
       const id = String(owner._id);
       if (!run.hits[id] || mk.keyRank(key) < mk.keyRank(run.hits[id])) run.hits[id] = key;
@@ -482,8 +523,14 @@ function scoreOf(sigs, now) {
 async function rollup(user) {
   const now = Date.now();
   const owners = await Owner.find({ accountId: user._id }).select('_id signals').lean();
+  const sales = await latestSaleIndex(user);
+  const blackout = rules(user).blackoutDays * DAY;
   for (const o of owners) {
-    const sigs = o.signals || [];
+    // nothing seen before the blackout after the person's newest purchase counts
+    const sale = sales.get(String(o._id)) || 0;
+    const cutoff = sale ? sale + blackout : 0;
+    const sigs = (o.signals || []).filter(x => !cutoff || new Date(x.lastAt || x.firstAt || 0).getTime() > cutoff)
+      .map(x => (cutoff && x.firstAt && new Date(x.firstAt).getTime() <= cutoff) ? { ...x, firstAt: new Date(cutoff) } : x);
     // Only strong, high-intent signals count as re-activated (dates, flags, CRM push)
     const good = sigs.filter(x => qualifies(x, now));
     const firsts = good.map(x => x.firstAt && new Date(x.firstAt).getTime()).filter(Boolean);
@@ -530,9 +577,10 @@ function signalLabel(o) {
   return 'Was active';
 }
 
-function noteBody(o) {
+function noteBody(o, n = 1) {
   const sigs = (o.signals || []).slice().sort((a, b) => new Date(b.lastAt || b.firstAt) - new Date(a.lastAt || a.firstAt));
   const lines = [`RE-ACTIVE CLIENT - ${signalLabel(o)}, first signal ${fmtDay(o.reactivatedAt)}` + (o.score ? ` · buyer score ${o.score}/100` : '')];
+  if (n > 1) lines.push(`Shopping again - Buyer Radar push #${n} for this customer (earlier pushes are in the notes above).`);
   if ((o.topics || []).length) lines.push('Researching: ' + o.topics.join(', '));
   const bought = [o.deal || 'vehicle', o.soldAt ? 'sold ' + fmtDay(o.soldAt) : '', o.salesperson ? 'salesperson ' + o.salesperson : '', o.dealership || '']
     .filter(Boolean).join(' · ');
@@ -554,47 +602,126 @@ async function resolvePushTarget(user) {
   const s = user.ownersSync, c = user.owners;
   if (!c.pushSince) { c.pushSince = new Date(); user.markModified('owners'); }
   const name = c.reactivePipelineName || 'Re-Active Clients';
-  const pipe = await ghl.findPipeline(c.ghlLocationId, name);
+  const pipes = await ghl.getPipelines(c.ghlLocationId);
+  const byName = n => pipes.find(p => String(p.name || '').trim().toLowerCase() === String(n || '').trim().toLowerCase()) || null;
+  const pipe = byName(name);
   if (!pipe) throw new Error(`Pipeline "${name}" not found in GHL - create it in Opportunities > Pipelines`);
   const stage = (pipe.stages || []).slice().sort((a, b) => (a.position || 0) - (b.position || 0))[0];
   if (!stage) throw new Error(`Pipeline "${name}" has no stages`);
   s.pushPipelineId = pipe.id;
   s.pushStageId = stage.id;
+  // Open opportunities here don't mean a salesperson is working the client:
+  // the sold-client pipeline, the sold stage of the other pipeline, and the re-active pipeline itself
+  const sold = byName(c.pipelineName || 'Sold Clients');
+  s.pushOwnPipelines = [pipe.id, sold && sold.id].filter(Boolean);
+  const other = c.soldStagePipeline && byName(c.soldStagePipeline);
+  const soldStage = other && (other.stages || []).find(x => String(x.name || '').trim().toLowerCase() === String(c.soldStageName || '').trim().toLowerCase());
+  s.pushSoldStage = soldStage ? soldStage.id : '';
 }
 
 /**
- * Which re-active clients may still be pushed: first signal within the last
- * PUSH_WINDOW_DAYS, after the push was switched on for the account (so the
- * backlog that existed then is never pushed) and after the client was added to
- * the list (so newly imported sales start as baseline), not pushed yet, tries left.
+ * Which re-active clients may be pushed (the contact rules in nextPush then
+ * decide per person):
+ *  - first push: first signal within the last PUSH_WINDOW_DAYS, after push was
+ *    switched on (the old backlog is never pushed) and after the client was
+ *    added to the list (a newly imported sale starts as baseline)
+ *  - push again: last push at least the cooldown ago and still shopping now,
+ *    with a signal in the last PUSH_WINDOW_DAYS
+ * Never: marked do not contact, out of tries, or already checked this run.
  */
 function pushQuery(user) {
-  const since = Math.max(Date.now() - PUSH_WINDOW_DAYS * DAY, new Date(user.owners.pushSince || Date.now()).getTime());
+  const now = Date.now();
+  const r = rules(user);
+  const recent = new Date(now - PUSH_WINDOW_DAYS * DAY);
+  const since = Math.max(recent.getTime(), new Date(user.owners.pushSince || now).getTime());
+  const runStart = (user.ownersSync && user.ownersSync.runStartedAt) || new Date(now);
   return {
     accountId: user._id,
-    reactivatedAt: { $gte: new Date(since) },
-    ghlPushedAt: null,
+    doNotContact: { $ne: true },
     ghlPushTries: { $not: { $gte: MAX_PUSH_TRIES } },
-    // a newly imported sale that was already in market/on the site when added is not "new"
-    $expr: { $lt: ['$createdAt', '$reactivatedAt'] }
+    $and: [
+      { $or: [{ pushCheckedAt: null }, { pushCheckedAt: { $lt: runStart } }] },
+      {
+        $or: [
+          // a newly imported sale that was already in market/on the site when added is not "new"
+          { ghlPushedAt: null, reactivatedAt: { $gte: new Date(since) }, $expr: { $lt: ['$createdAt', '$reactivatedAt'] } },
+          { ghlPushedAt: { $lte: new Date(now - r.cooldownDays * DAY) }, lastActiveAt: { $gte: recent }, $or: [{ inMarketNow: true }, { onWebsite30d: true }] }
+        ]
+      }
+    ]
   };
 }
 
 function isAuthError(e) { return / (401|403):/.test(String(e && e.message)); }
 
-/** Push the next re-active client that has not been pushed yet. Returns false when none are left. */
+/** All sale records of the same person (same GHL contact, email or phone). */
+async function personRecords(user, o) {
+  const or = personKeys(o).map(k => k.startsWith('c:') ? { contactId: k.slice(2) } : k.startsWith('e:') ? { email: k.slice(2) } : null).filter(Boolean);
+  const digits = String(o.phone || '').replace(/\D/g, '').slice(-10);
+  if (digits.length === 10) or.push({ phone: new RegExp(digits.split('').join('\\D*') + '$') });
+  const list = or.length ? await Owner.find({ accountId: user._id, $or: or }).lean() : [];
+  if (!list.some(x => String(x._id) === String(o._id))) list.push(o);
+  return list;
+}
+
+/** Every real push to this person (ms), newest first. */
+function pushTimes(records) {
+  const t = new Set();
+  for (const x of records) {
+    for (const d of x.ghlPushes || []) t.add(new Date(d).getTime());
+    // pushed before push history was kept (a "same contact" copy is not a push of its own)
+    if (!(x.ghlPushes || []).length && x.ghlPushedAt && !x.ghlPushError) t.add(new Date(x.ghlPushedAt).getTime());
+  }
+  return [...t].sort((a, b) => b - a);
+}
+
+/** Short reason a client may not be contacted now, or '' when they may. Checks GHL last. */
+async function holdReason(user, o, records, contactId) {
+  const s = user.ownersSync, c = user.owners, r = rules(user), now = Date.now();
+  if (records.some(x => x.doNotContact)) return 'marked do not contact';
+  const sale = Math.max(0, ...records.map(saleTime));
+  if (sale && now - sale < r.blackoutDays * DAY) return `bought within the last ${r.blackoutDays} days`;
+  const pushes = pushTimes(records);
+  if (pushes.length && now - pushes[0] < r.cooldownDays * DAY) return `pushed within the last ${r.cooldownDays} days`;
+  if (pushes.filter(t => now - t < 365 * DAY).length >= r.maxPerYear) return `already pushed ${r.maxPerYear}x in 12 months`;
+  if (!contactId) return '';
+  const contact = await ghl.getContact(contactId);
+  if (ghl.isDnd(contact)) return 'DND in GHL';
+  const own = new Set(s.pushOwnPipelines || []);
+  const open = (await ghl.openOpportunitiesForContact(c.ghlLocationId, contactId))
+    .filter(x => !own.has(x.pipelineId) && !(s.pushSoldStage && x.pipelineStageId === s.pushSoldStage));
+  if (open.length) return 'open opportunity in GHL (being worked)';
+  if (r.contactedDays && !s.convCheckOff) {
+    try {
+      const last = await ghl.lastMessageAt(c.ghlLocationId, contactId);
+      if (last && now - last < r.contactedDays * DAY) return `messaged in GHL within ${r.contactedDays} days`;
+    } catch (e) {
+      if (!isAuthError(e)) throw e;
+      s.convCheckOff = true; // token lacks conversations.readonly: carry on without this check
+    }
+  }
+  return '';
+}
+
+async function holdBack(user, o, reason) {
+  const s = user.ownersSync;
+  await Owner.updateOne({ _id: o._id }, { $set: { pushCheckedAt: new Date(), pushSkipReason: reason } });
+  const k = reason.replace(/[.$]/g, '');
+  s.pushSkipped = { ...(s.pushSkipped || {}), [k]: ((s.pushSkipped || {})[k] || 0) + 1 };
+  return true;
+}
+
+/** Push the next re-active client that may be pushed. Returns false when none are left. */
 async function nextPush(user) {
   const s = user.ownersSync, c = user.owners;
   const o = await Owner.findOne(pushQuery(user)).sort({ reactivatedAt: 1 }).lean();
   if (!o) return false;
-  // One person can have several sales (one per GHL opportunity): tag them once
-  const already = o.contactId && await Owner.exists({ accountId: user._id, contactId: o.contactId, ghlPushedAt: { $ne: null } });
-  if (already) {
-    await Owner.updateOne({ _id: o._id }, { $set: { ghlPushedAt: new Date(), ghlPushError: 'same GHL contact already tagged' } });
-    return true;
-  }
+  const records = await personRecords(user, o);
+  // rules that need no GHL call first
+  let reason = await holdReason(user, o, records, null);
+  if (reason) return holdBack(user, o, reason);
   try {
-    let contactId = o.contactId;
+    let contactId = o.contactId || (records.find(x => x.contactId) || {}).contactId;
     if (!contactId) {
       // spreadsheet import: use the contact only if it already exists in GHL.
       // Never create one - a new contact fires "Contact Created" new-lead workflows.
@@ -611,30 +738,37 @@ async function nextPush(user) {
         }
       }
       if (!contact) {
-        await Owner.updateOne({ _id: o._id }, { $set: { ghlPushError: 'Not in GHL - left on the dashboard only (no contact is created)' }, $inc: { ghlPushTries: MAX_PUSH_TRIES } });
+        await Owner.updateOne({ _id: o._id }, { $set: { ghlPushError: 'Not in GHL - left on the dashboard only (no contact is created)', pushCheckedAt: new Date() }, $inc: { ghlPushTries: MAX_PUSH_TRIES } });
         s.notInGhl = (s.notInGhl || 0) + 1;
         return true;
       }
       contactId = contact.id;
       await Owner.updateOne({ _id: o._id }, { $set: { contactId } });
-      if (await Owner.exists({ accountId: user._id, contactId, ghlPushedAt: { $ne: null }, _id: { $ne: o._id } })) {
-        await Owner.updateOne({ _id: o._id }, { $set: { ghlPushedAt: new Date(), ghlPushError: 'same GHL contact already tagged' } });
-        return true;
-      }
+      // the GHL contact may tie this record to other sales of the same person
+      for (const x of await Owner.find({ accountId: user._id, contactId }).lean()) if (!records.some(y => String(y._id) === String(x._id))) records.push(x);
     }
+    reason = await holdReason(user, o, records, contactId);
+    if (reason) return holdBack(user, o, reason);
+    const n = pushTimes(records).length + 1;
     await ghl.addTags(contactId, [c.reactiveTag || 'RE-ACTIVE CLIENT']);
-    await ghl.addNote(contactId, noteBody(o));
+    await ghl.addNote(contactId, noteBody(o, n));
     const opp = await ghl.upsertOpportunity({
       locationId: c.ghlLocationId, pipelineId: s.pushPipelineId, pipelineStageId: s.pushStageId,
       contactId, status: 'open', name: `RE-ACTIVE: ${fullName(o)}${o.deal ? ' - ' + o.deal : ''}`
     });
-    await Owner.updateOne({ _id: o._id }, { $set: { ghlPushedAt: new Date(), ghlOppId: (opp && opp.id) || '', ghlPushError: '' } });
+    // the push counts for every sale record of this person (cooldown and yearly cap are per person)
+    const at = new Date();
+    await Owner.updateMany({ _id: { $in: records.map(x => x._id) } }, {
+      $set: { ghlPushedAt: at, ghlPushError: '', ghlPushTries: 0, pushCheckedAt: at, pushSkipReason: '' },
+      $push: { ghlPushes: at }
+    });
+    await Owner.updateOne({ _id: o._id }, { $set: { ghlOppId: (opp && opp.id) || '' } });
     s.pushed++;
   } catch (e) {
     // a missing scope or bad token affects every client: stop this phase, don't burn tries
     if (isAuthError(e)) throw new Error('GHL refused the push (check the token has contacts.write + opportunities.write): ' + e.message.slice(0, 150));
     console.error('GHL push failed:', String(o._id), e.message);
-    await Owner.updateOne({ _id: o._id }, { $set: { ghlPushError: e.message.slice(0, 200) }, $inc: { ghlPushTries: 1 } });
+    await Owner.updateOne({ _id: o._id }, { $set: { ghlPushError: e.message.slice(0, 200), pushCheckedAt: new Date() }, $inc: { ghlPushTries: 1 } });
     s.pushFailed++;
   }
   return true;
@@ -659,7 +793,9 @@ function digestHtml(user, list) {
 async function sendDigest(user) {
   const s = user.ownersSync, c = user.owners;
   const pushedNote = `${s.pushed} re-active client${s.pushed === 1 ? '' : 's'} pushed to GHL` + (s.pushFailed ? ` (${s.pushFailed} failed)` : '') +
-    (s.notInGhl ? ` · ${s.notInGhl} not in GHL, left on the dashboard` : '');
+    (s.notInGhl ? ` · ${s.notInGhl} not in GHL, left on the dashboard` : '') +
+    (Object.keys(s.pushSkipped || {}).length ? ' · held back: ' + Object.entries(s.pushSkipped).map(([k, v]) => `${v} ${k}`).join(', ') : '') +
+    (s.convCheckOff ? ' · recent-message check skipped (token needs conversations.readonly)' : '');
   if (!c.digestEmail || !s.pushed) return pushedNote;
   try {
     const list = await Owner.find({ accountId: user._id, ghlPushedAt: { $gte: s.runStartedAt }, ghlPushError: '' }).sort({ lastActiveAt: -1 }).limit(200).lean();
@@ -744,6 +880,10 @@ async function runStep(user, deadline, opts = {}) {
     s.pushed = 0;
     s.pushFailed = 0;
     s.notInGhl = 0;
+    s.pushSkipped = {};
+    s.pushOwnPipelines = [];
+    s.pushSoldStage = '';
+    s.convCheckOff = false;
   }
 
   try {
@@ -801,6 +941,7 @@ async function runStep(user, deadline, opts = {}) {
     // A GHL push failure (missing pipeline, missing scope) still lets the run complete.
     if (s.phase === 'import') s.phase = 'idle';
     else if (s.phase === 'push' || s.phase === 'digest') {
+      user.markModified('ownersSync');
       s.phase = 'idle';
       s.lastCompletedAt = new Date();
       s.summary = [s.summary, ...notes, `${s.pushed} pushed to GHL before it stopped`].filter(Boolean).join(' · ');
@@ -820,4 +961,4 @@ async function progress(user) {
   return { total, contactsLeft, enrichLeft, pushLeft };
 }
 
-module.exports = { runStep, progress, rollup, audienceList, autoConfigureRadar, qualifies, scoreOf, isStrong, ownerKeys, lookup, visitorKeys, WEBSITE_GRACE_DAYS, IN_MARKET_GRACE_DAYS };
+module.exports = { runStep, progress, rollup, rules, pushQuery, holdReason, pushTimes, saleTime, audienceList, autoConfigureRadar, qualifies, scoreOf, isStrong, ownerKeys, lookup, visitorKeys, WEBSITE_GRACE_DAYS, IN_MARKET_GRACE_DAYS };

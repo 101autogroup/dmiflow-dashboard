@@ -91,9 +91,33 @@
       <p class="stat-label">Push re-active clients to GHL</p>
       <label class="flex items-center gap-3 text-sm text-surface-200">
         <input type="checkbox" name="ghlPush" ${selected.ghlPush ? 'checked' : ''} class="w-4 h-4">
-        When a sold client first shows a buying signal, tag them, add a note and open an opportunity in GHL (once per client)
+        When a sold client shows a buying signal, tag them, add a note and open an opportunity in GHL (within the contact limits below)
       </label>
-      <p class="text-xs text-surface-500">Only clients whose first signal is in the last 3 days${selected.ghlPush && selected.pushSince ? ' and after ' + esc(new Date(selected.pushSince).toLocaleString('en-US', { timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })) + ' (when push was turned on)' : ' and after push is turned on'} are pushed. Earlier ones stay on the dashboard only. A person with several sales is tagged once.</p>
+      <p class="text-xs text-surface-500">Only clients whose first signal is in the last 3 days${selected.ghlPush && selected.pushSince ? ' and after ' + esc(new Date(selected.pushSince).toLocaleString('en-US', { timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })) + ' (when push was turned on)' : ' and after push is turned on'} are pushed the first time. Earlier ones stay on the dashboard only. A person with several sales counts as one customer.</p>
+      <div>
+        <p class="label">Contact limits</p>
+        <div class="grid sm:grid-cols-2 gap-4">
+          <div>
+            <label class="label">Quiet period after a purchase (days)</label>
+            <input type="number" name="saleBlackoutDays" min="0" max="730" value="${selected.saleBlackoutDays != null ? selected.saleBlackoutDays : 90}" class="input">
+            <p class="text-xs text-surface-500 mt-1">Signals after the customer's latest purchase are ignored for this long, and they are not pushed.</p>
+          </div>
+          <div>
+            <label class="label">Days between pushes for one customer</label>
+            <input type="number" name="pushCooldownDays" min="1" max="730" value="${selected.pushCooldownDays != null ? selected.pushCooldownDays : 90}" class="input">
+            <p class="text-xs text-surface-500 mt-1">After this, a customer who is still shopping can be pushed again.</p>
+          </div>
+          <div>
+            <label class="label">Max pushes per customer per 12 months</label>
+            <input type="number" name="maxPushesPerYear" min="1" max="12" value="${selected.maxPushesPerYear != null ? selected.maxPushesPerYear : 2}" class="input">
+          </div>
+          <div>
+            <label class="label">Skip if messaged in GHL within (days)</label>
+            <input type="number" name="skipIfContactedDays" min="0" max="365" value="${selected.skipIfContactedDays != null ? selected.skipIfContactedDays : 30}" class="input">
+            <p class="text-xs text-surface-500 mt-1">0 turns this off. Needs conversations.readonly on the token. Customers with an open opportunity in another pipeline, DND in GHL or marked do not contact are always skipped.</p>
+          </div>
+        </div>
+      </div>
       <div class="grid sm:grid-cols-2 gap-4">
         <div>
           <label class="label">Pipeline for re-active clients</label>

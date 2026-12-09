@@ -86,13 +86,18 @@ async function storeRecords(records, aud, totals) {
       ops.push({ updateOne: { filter: { _id: id }, update, upsert: true } });
     }
   }
-  for (let i = 0; i < ops.length; i += 2000) await RadarKey.bulkWrite(ops.slice(i, i + 2000), { ordered: false });
+  let newKeys = 0; // shoppers never seen before in the history window
+  for (let i = 0; i < ops.length; i += 2000) {
+    const r = await RadarKey.bulkWrite(ops.slice(i, i + 2000), { ordered: false });
+    newKeys += (r && (r.upsertedCount != null ? r.upsertedCount : (r.nUpserted || 0))) || 0;
+  }
   if (totals) {
     const p = 'aud.' + aud.id + '.';
     const set = { [p + 'name']: aud.name, [p + 'tier']: aud.tier, [p + 'total']: totals.total, [p + 'at']: now };
     if (totals.done) set[p + 'doneAt'] = now; // fully read at least once; never unset mid-reload
     await CacheState.collection.updateOne({ _id: 'radar' }, { $set: set }, { upsert: true });
   }
+  return { newKeys };
 }
 
 /** Ready once every Radar audience has been read in full within the window. */

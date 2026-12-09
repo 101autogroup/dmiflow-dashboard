@@ -482,9 +482,11 @@ router.get('/cron', async (req, res) => {
   try {
     // 1) Client accounts FIRST, so demo work can never starve them.
     // Demo accounts run from the dealer's browser, not the daily cron (data cost)
-    // With the radar worker (server) on, it owns the client sync: skip it here
-    const accounts = process.env.RADAR_WORKER === '1' ? [] : await User.find({ 'owners.enabled': true, 'demo.isDemo': { $ne: true } });
-    if (process.env.RADAR_WORKER === '1') results.push({ account: 'clients', skipped: 'radar worker runs the client sync' });
+    // The radar worker (Emily droplet, scripts/radar-worker.js) owns the daily client
+    // sync since Dec 8 2026; set RADAR_WORKER=0 on Vercel to run it from this cron again
+    const workerOn = process.env.RADAR_WORKER !== '0';
+    const accounts = workerOn ? [] : await User.find({ 'owners.enabled': true, 'demo.isDemo': { $ne: true } });
+    if (workerOn) results.push({ account: 'clients', skipped: 'radar worker runs the client sync' });
     for (const u of accounts) {
       const st = u.ownersSync || {};
       // Several cron calls a day continue one run; once today's run is done, the rest skip

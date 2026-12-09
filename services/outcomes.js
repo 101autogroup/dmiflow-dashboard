@@ -128,6 +128,33 @@ async function track(user, { now = new Date() } = {}) {
     await ep.save();
   }
 
+  // ---------------------------------------------------------------- 1b. every GHL push ever made, even if
+  // the person is no longer matching (pushes from before the log started, or signals that ended)
+  const pushedOwners = await Owner.find({ accountId: acc, sample: { $ne: true }, ghlPushedAt: { $ne: null }, ghlPushError: { $in: [null, ''] } }).lean();
+  for (const o of pushedOwners) {
+    const { records, contactId, person } = await personOf(user, o);
+    if (seen.has(person)) continue;
+    seen.add(person);
+    const pushes = owners.pushTimes(records);
+    if (!pushes.length) continue;
+    const lastPush = new Date(pushes[0]);
+    if (await Outcome.exists({ accountId: acc, person, pushedAt: { $gte: new Date(lastPush.getTime() - DAY) } })) continue;
+    if (await Outcome.exists({ accountId: acc, person, outcome: 'watching' })) continue;
+    const prior = records.filter(x => x.soldAt && new Date(x.soldAt) < lastPush).sort((a, b) => new Date(b.soldAt) - new Date(a.soldAt))[0] || {};
+    const first = new Date(Math.min(lastPush.getTime(), ...records.map(x => x.reactivatedAt ? new Date(x.reactivatedAt).getTime() : Infinity)));
+    const lastSig = Math.max(0, ...records.map(x => x.lastActiveAt ? new Date(x.lastActiveAt).getTime() : 0));
+    await Outcome.create({
+      accountId: acc, person, contactId, name: name(o), ownerIds: records.map(x => x._id),
+      lastSaleAt: prior.soldAt, lastDeal: prior.deal || '',
+      firstMatchedAt: first, lastMatchedAt: new Date(Math.max(lastSig, lastPush.getTime())),
+      strong: true, possibleOnly: false, onWebsite: records.some(x => x.onWebsite30d),
+      topics: [...new Set(records.flatMap(x => x.topics || []))], bestScore: Math.max(0, ...records.map(x => x.score || 0)),
+      pushedAt: lastPush, ghlOppId: (records.find(x => x.ghlOppId) || {}).ghlOppId || '',
+      events: [ev('matched', 'logged from an earlier GHL push (before outcome tracking, or signal since ended)', first), ev('pushed', 'GHL opportunity', lastPush)]
+    });
+    stats.backfilled = (stats.backfilled || 0) + 1;
+  }
+
   // ---------------------------------------------------------------- 2. sales after a match
   const open = await Outcome.find({ accountId: acc, outcome: 'watching' });
   for (const ep of open) {

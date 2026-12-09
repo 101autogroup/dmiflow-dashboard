@@ -25,7 +25,7 @@ const owners = require('../services/owners');
 const demoCache = require('../services/demoCache');
 
 const FORCE = process.argv.includes('--force');
-const MIN_RATIO = Number(process.env.RADAR_MIN_RATIO) || 0.5; // today vs last good download
+const MIN_RATIO = Number(process.env.RADAR_MIN_RATIO) || 0.2; // today vs recent average: below this = broken download
 const LOCK_HOURS = 6;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' });
@@ -94,7 +94,7 @@ async function main() {
   try {
     let st = (await getStatus(runId)) || {};
     if (st.phase === 'done' && !FORCE) { log(`Already done for ${day}`); return; }
-    if (FORCE && st.phase === 'done') { await col.deleteOne({ _id: runId }); st = {}; }
+    if (FORCE) { await col.deleteOne({ _id: runId }); st = {}; log('--force: starting today over'); }
 
     // ---------------------------------------------------------------- audiences
     const accounts = await User.find({ 'owners.enabled': true, 'demo.isDemo': { $ne: true } });
@@ -130,16 +130,20 @@ async function main() {
     }
 
     // ---------------------------------------------------------------- 2. check
-    const prev = await col.find({ _id: { $regex: '^run:' }, phase: 'done', day: { $lt: day }, download: { $exists: true } }).sort({ day: -1 }).limit(1).next();
+    // AudienceLab sizes swing day to day (Dec 8: all ~65% smaller with unchanged
+    // settings), so only stop on an audience that is empty or nearly empty
+    // compared with its average over the last 7 good runs
+    const prevRuns = await col.find({ _id: { $regex: '^run:' }, phase: 'done', day: { $lt: day }, download: { $exists: true } }).sort({ day: -1 }).limit(7).toArray();
     const totals = {};
     const problems = [];
     const retry = []; // audiences to download again on the next hourly run
     for (const aud of auds) {
       const t = (prog[aud.id] && prog[aud.id].total) || 0;
       totals[aud.id] = t;
-      const before = prev && prev.download && prev.download[aud.id] && prev.download[aud.id].total;
+      const past = prevRuns.map(r => r.download && r.download[aud.id] && r.download[aud.id].total).filter(Boolean);
+      const before = past.length ? Math.round(past.reduce((a, b) => a + b, 0) / past.length) : 0;
       if (!t) { problems.push(`${aud.name}: 0 records`); retry.push(aud.id); }
-      else if (before && t < before * MIN_RATIO) { problems.push(`${aud.name}: ${t} records vs ${before} last run`); retry.push(aud.id); }
+      else if (before && t < before * MIN_RATIO) { problems.push(`${aud.name}: ${t} records vs ${before} recent average`); retry.push(aud.id); }
     }
     if (problems.length) {
       // AudienceLab may still be rebuilding these audiences: forget their pages so the

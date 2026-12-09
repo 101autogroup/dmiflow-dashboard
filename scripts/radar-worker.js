@@ -4,7 +4,11 @@
  *
  *   1. DOWNLOAD  every client audience from AudienceLab into the 90-day
  *                shopper history (demo_radar_keys). Resumable, retried.
- *   2. CHECK     today's download is complete and not suspiciously small.
+ *   2. CHECK     today's download is complete and not suspiciously small,
+ *                and AudienceLab actually refreshed it (not the same data as
+ *                the last run). Unchanged data: wait and download again next
+ *                hour; still unchanged on the last run of the day (9am): sync
+ *                anyway and report the run as NOT ok so the watchdog emails.
  *   3. UPDATE    only then: each client account runs its normal sync
  *                (GHL import, contacts, enrichment, push), matching against
  *                the saved history instead of paging AudienceLab again.
@@ -27,8 +31,10 @@ const demoCache = require('../services/demoCache');
 const FORCE = process.argv.includes('--force');
 const MIN_RATIO = Number(process.env.RADAR_MIN_RATIO) || 0.2; // today vs recent average: below this = broken download
 const LOCK_HOURS = 6;
+const LAST_HOUR = Number(process.env.RADAR_LAST_HOUR) || 9; // last hourly timer run (Pacific)
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' });
+const hourPT = () => Number(new Date().toLocaleString('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric', hour12: false })) % 24;
 const log = (...a) => console.log(new Date().toISOString(), ...a);
 
 let col;
@@ -111,7 +117,7 @@ async function main() {
     // ---------------------------------------------------------------- 1. download
     const prog = st.download || {};
     for (const aud of auds) {
-      const p = prog[aud.id] || { page: 0, total: 0, totalPages: 0, done: false };
+      const p = prog[aud.id] || { page: 0, total: 0, totalPages: 0, done: false, newKeys: 0 };
       if (p.done) continue;
       log(`  ${aud.name || aud.id}: from page ${p.page + 1}`);
       while (!p.done) {
@@ -120,7 +126,8 @@ async function main() {
         p.total = r.total || 0;
         p.totalPages = r.totalPages || 0;
         const last = !r.records || !r.records.length || !r.totalPages || page >= r.totalPages;
-        await steady('save page ' + page, () => demoCache.storeRecords(r.records, aud, { total: p.total, done: last }));
+        const saved = await steady('save page ' + page, () => demoCache.storeRecords(r.records, aud, { total: p.total, done: last }));
+        p.newKeys = (p.newKeys || 0) + ((saved && saved.newKeys) || 0);
         p.page = page;
         p.done = last;
         prog[aud.id] = { ...p, name: aud.name };
@@ -154,7 +161,25 @@ async function main() {
       process.exitCode = 2;
       return;
     }
-    await setStatus(runId, { phase: 'update', downloadedAt: new Date(), totals });
+    // ---------------------------------------------------------------- 2b. fresh data?
+    // Same size for every audience as the last good run AND no shopper we have
+    // never seen = AudienceLab has not refreshed yet (Dec 9: the 3am run re-read
+    // Dec 8's data and found nothing; New/Trade-in refreshed ~7am).
+    let stale = '';
+    const last = prevRuns[0];
+    if (last && last.download) {
+      const same = auds.every(a => last.download[a.id] && last.download[a.id].total === totals[a.id]);
+      const newKeys = auds.reduce((n, a) => n + ((prog[a.id] && prog[a.id].newKeys) || 0), 0);
+      if (same && !newKeys) stale = `AudienceLab data unchanged since the ${last.day} run (same audience sizes, 0 new shoppers)`;
+    }
+    if (stale && !FORCE && hourPT() < LAST_HOUR) {
+      for (const a of auds) delete prog[a.id]; // download again next hour
+      await setStatus(runId, { phase: 'waiting', download: prog, error: stale + ' - waiting for AudienceLab, will download again next hour', staleChecks: (st.staleChecks || 0) + 1 });
+      log('WAITING -', stale, '- clients NOT updated, will download again next hour');
+      return;
+    }
+    if (stale) log('STALE -', stale, '- last try today, syncing anyway and reporting not ok');
+    await setStatus(runId, { phase: 'update', downloadedAt: new Date(), totals, stale, error: '' });
     log('Download OK. Updating clients');
 
     // ---------------------------------------------------------------- 3. update clients
@@ -186,7 +211,10 @@ async function main() {
     }
 
     const errors = Object.values(results).filter(x => x.error);
-    await setStatus(runId, { phase: 'done', finishedAt: new Date(), errors: errors.map(e => `${e.name}: ${e.error}`) });
+    const runSt = (await getStatus(runId)) || {};
+    const errList = errors.map(e => `${e.name}: ${e.error}`);
+    if (runSt.stale) errList.push(runSt.stale + ' - no new Radar data today');
+    await setStatus(runId, { phase: 'done', finishedAt: new Date(), errors: errList });
     log('Finished');
   } catch (e) {
     log('Worker error:', e.stack || e.message);

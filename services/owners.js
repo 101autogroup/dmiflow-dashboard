@@ -487,11 +487,22 @@ function isStrong(x) {
 
 function tierOf(x) { return x.tier === 'medium' ? 'medium' : 'high'; }
 
-/** Signals that may make a client "Shopping now" and be pushed to the CRM. */
-function qualifies(x, now) {
+/** Whether this account also pushes medium-intent (email/phone matched) shoppers. */
+function pushesMedium(user) { return !!(user && user.owners && user.owners.pushMedium); }
+
+/** Signals that may make a client "Shopping now" and be pushed to the CRM.
+ *  medium=true: strong medium-intent in-market signals count too (account setting). */
+function qualifies(x, now, medium = false) {
   if (x.retired || !isStrong(x)) return false;
   if (x.type === 'website') return true;
-  return x.type === 'in_market' && tierOf(x) === 'high';
+  return x.type === 'in_market' && (tierOf(x) === 'high' || (medium && tierOf(x) === 'medium'));
+}
+
+/** True when a client only qualifies through medium-intent data (no strong high-intent or website signal). */
+function mediumOnly(o) {
+  const sigs = o.signals || [];
+  const strongHigh = sigs.some(x => (x.type === 'in_market' && x.active && qualifies(x)) || (x.type === 'website' && qualifies(x) && x.lastAt && Date.now() - new Date(x.lastAt) < 30 * DAY));
+  return !strongHigh && sigs.some(x => x.type === 'in_market' && x.active && qualifies(x, 0, true));
 }
 
 /**
@@ -525,6 +536,7 @@ async function rollup(user) {
   const owners = await Owner.find({ accountId: user._id }).select('_id signals').lean();
   const sales = await latestSaleIndex(user);
   const blackout = rules(user).blackoutDays * DAY;
+  const medium = pushesMedium(user);
   for (const o of owners) {
     // nothing seen before the blackout after the person's newest purchase counts
     const sale = sales.get(String(o._id)) || 0;
@@ -532,12 +544,12 @@ async function rollup(user) {
     const sigs = (o.signals || []).filter(x => !cutoff || new Date(x.lastAt || x.firstAt || 0).getTime() > cutoff)
       .map(x => (cutoff && x.firstAt && new Date(x.firstAt).getTime() <= cutoff) ? { ...x, firstAt: new Date(cutoff) } : x);
     // Only strong, high-intent signals count as re-activated (dates, flags, CRM push)
-    const good = sigs.filter(x => qualifies(x, now));
+    const good = sigs.filter(x => qualifies(x, now, medium));
     const firsts = good.map(x => x.firstAt && new Date(x.firstAt).getTime()).filter(Boolean);
     const lasts = good.map(x => x.lastAt && new Date(x.lastAt).getTime()).filter(Boolean);
     const inMarketNow = good.some(x => x.type === 'in_market' && x.active);
     const onWebsite30d = good.some(x => x.type === 'website' && x.lastAt && new Date(x.lastAt).getTime() > now - 30 * DAY);
-    const weak = sigs.filter(x => !qualifies(x, now) && ((x.type === 'in_market' && x.active) || (x.type === 'website' && x.lastAt && new Date(x.lastAt).getTime() > now - 30 * DAY)));
+    const weak = sigs.filter(x => !qualifies(x, now, medium) && ((x.type === 'in_market' && x.active) || (x.type === 'website' && x.lastAt && new Date(x.lastAt).getTime() > now - 30 * DAY)));
     const possibleNow = !inMarketNow && !onWebsite30d && weak.length > 0;
     const topics = [...new Set(sigs.filter(x => x.type === 'in_market' && x.active && x.topic).map(x => x.topic))];
     await Owner.updateOne({ _id: o._id }, {
@@ -574,6 +586,7 @@ function signalLabel(o) {
   if (site && market) return 'Shopping now + on your website';
   if (market) return 'Shopping now (in-market data)';
   if (site) return 'On your website';
+  if (mediumOnly(o)) return 'Possibly shopping (medium-intent data)';
   return 'Was active';
 }
 
@@ -750,11 +763,12 @@ async function nextPush(user) {
     reason = await holdReason(user, o, records, contactId);
     if (reason) return holdBack(user, o, reason);
     const n = pushTimes(records).length + 1;
-    await ghl.addTags(contactId, [c.reactiveTag || 'RE-ACTIVE CLIENT']);
+    const med = mediumOnly(o);
+    await ghl.addTags(contactId, [c.reactiveTag || 'RE-ACTIVE CLIENT'].concat(med ? ['RE-ACTIVE MEDIUM'] : []));
     await ghl.addNote(contactId, noteBody(o, n));
     const opp = await ghl.upsertOpportunity({
       locationId: c.ghlLocationId, pipelineId: s.pushPipelineId, pipelineStageId: s.pushStageId,
-      contactId, status: 'open', name: `RE-ACTIVE: ${fullName(o)}${o.deal ? ' - ' + o.deal : ''}`
+      contactId, status: 'open', name: `${med ? 'RE-ACTIVE (MEDIUM)' : 'RE-ACTIVE'}: ${fullName(o)}${o.deal ? ' - ' + o.deal : ''}`
     });
     // the push counts for every sale record of this person (cooldown and yearly cap are per person)
     const at = new Date();
@@ -968,4 +982,4 @@ async function progress(user) {
   return { total, contactsLeft, enrichLeft, pushLeft };
 }
 
-module.exports = { personRecords, runStep, progress, rollup, rules, pushQuery, holdReason, pushTimes, saleTime, audienceList, autoConfigureRadar, qualifies, scoreOf, isStrong, ownerKeys, lookup, visitorKeys, WEBSITE_GRACE_DAYS, IN_MARKET_GRACE_DAYS };
+module.exports = { personRecords, runStep, progress, rollup, rules, pushQuery, holdReason, pushesMedium, mediumOnly, pushTimes, saleTime, audienceList, autoConfigureRadar, qualifies, scoreOf, isStrong, ownerKeys, lookup, visitorKeys, WEBSITE_GRACE_DAYS, IN_MARKET_GRACE_DAYS };

@@ -320,6 +320,7 @@ router.post('/settings', requireAdmin, async (req, res) => {
         tier: [].concat(req.body.audTier || [])[i] === 'medium' ? 'medium' : 'high'
       })).filter(a => a.id),
       ghlPush: pushOn,
+      pushMedium: req.body.pushMedium === 'on',
       reactivePipelineName: String(req.body.reactivePipelineName || 'Re-Active Clients').trim(),
       reactiveTag: String(req.body.reactiveTag || 'RE-ACTIVE CLIENT').trim(),
       digestEmail: String(req.body.digestEmail || '').trim().toLowerCase(),

@@ -56,6 +56,7 @@ const userSchema = new mongoose.Schema({
     },
     // Push newly re-active clients back into GHL
     ghlPush: { type: Boolean, default: false },
+    pushMedium: { type: Boolean, default: false }, // also push medium-intent (email/phone matched) shoppers
     // Clients whose first signal is before this are never pushed (the backlog when push was turned on)
     pushSince: Date,
     reactivePipelineName: { type: String, default: 'Re-Active Clients', trim: true },

@@ -93,6 +93,10 @@
         <input type="checkbox" name="ghlPush" ${selected.ghlPush ? 'checked' : ''} class="w-4 h-4">
         When a sold client shows a buying signal, tag them, add a note and open an opportunity in GHL (within the contact limits below)
       </label>
+      <label class="flex items-center gap-3 text-sm text-surface-200">
+        <input type="checkbox" name="pushMedium" ${selected.pushMedium ? 'checked' : ''} class="w-4 h-4">
+        Also push medium-intent shoppers (email/phone matches only). They get the extra tag RE-ACTIVE MEDIUM and an opportunity named "RE-ACTIVE (MEDIUM): ..."
+      </label>
       <p class="text-xs text-surface-500">Only clients whose first signal is in the last 3 days${selected.ghlPush && selected.pushSince ? ' and after ' + esc(new Date(selected.pushSince).toLocaleString('en-US', { timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })) + ' (when push was turned on)' : ' and after push is turned on'} are pushed the first time. Earlier ones stay on the dashboard only. A person with several sales counts as one customer.</p>
       <div>
         <p class="label">Contact limits</p>

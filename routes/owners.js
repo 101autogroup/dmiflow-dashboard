@@ -108,7 +108,7 @@ function maskRow(r) {
 }
 
 function buildFilter(accountId, q) {
-  const f = { accountId };
+  const f = { accountId, kind: q.list === 'shoppers' ? 'shopper' : { $ne: 'shopper' } };
   if (q.show === 'market') f.inMarketNow = true;
   else if (q.show === 'site') f.onWebsite30d = true;
   else if (q.show === 'active') f.reactivatedAt = { $ne: null };
@@ -138,12 +138,12 @@ router.get('/', requireAuth, async (req, res) => {
   try {
     const { me, account, accounts } = await resolveAccount(req);
     const isAdmin = me && me.role === 'admin';
-    const filters = { search: req.query.search || '', show: ['market', 'site', 'active', 'quiet', 'possible'].includes(req.query.show) ? req.query.show : '' };
+    const filters = { list: req.query.list === 'shoppers' ? 'shoppers' : '', search: req.query.search || '', show: ['market', 'site', 'active', 'quiet', 'possible'].includes(req.query.show) ? req.query.show : '' };
     if (!account) {
       return res.render('owners/index', { title: 'Buyer Radar', esc, notSetUp: true, isAdmin, accounts: [], filters, isDemo: false, demoInfo: null });
     }
     const page = Math.max(1, parseInt(req.query.page) || 1);
-    const base = { accountId: account._id };
+    const base = { accountId: account._id, kind: filters.list === 'shoppers' ? 'shopper' : { $ne: 'shopper' } };
     const monthAgo = new Date(Date.now() - 30 * DAY);
     const [total, matching, inMarket, onSite, newThisMonth, enrichedFound, list, recent, possible] = await Promise.all([
       Owner.countDocuments(base),
@@ -174,6 +174,7 @@ router.get('/', requireAuth, async (req, res) => {
     const rowFn = isDemo ? o => maskRow(toRow(o)) : toRow;
     const acctQs = isAdmin ? 'account=' + encodeURIComponent(String(account._id)) : '';
     const qs = new URLSearchParams();
+    if (filters.list) qs.set('list', filters.list);
     if (filters.search) qs.set('search', filters.search);
     if (filters.show) qs.set('show', filters.show);
     if (isAdmin) qs.set('account', String(account._id));
@@ -321,6 +322,7 @@ router.post('/settings', requireAdmin, async (req, res) => {
       })).filter(a => a.id),
       ghlPush: pushOn,
       pushMedium: req.body.pushMedium === 'on',
+      importShoppers: req.body.importShoppers === 'on',
       reactivePipelineName: String(req.body.reactivePipelineName || 'Re-Active Clients').trim(),
       reactiveTag: String(req.body.reactiveTag || 'RE-ACTIVE CLIENT').trim(),
       digestEmail: String(req.body.digestEmail || '').trim().toLowerCase(),

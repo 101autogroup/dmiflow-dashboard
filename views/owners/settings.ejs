@@ -97,6 +97,10 @@
         <input type="checkbox" name="pushMedium" ${selected.pushMedium ? 'checked' : ''} class="w-4 h-4">
         Also push medium-intent shoppers (email/phone matches only). They get the extra tag RE-ACTIVE MEDIUM and an opportunity named "RE-ACTIVE (MEDIUM): ..."
       </label>
+      <label class="flex items-center gap-3 text-sm text-surface-200">
+        <input type="checkbox" name="importShoppers" ${selected.importShoppers ? 'checked' : ''} class="w-4 h-4">
+        Also watch every other GHL contact (people who requested a quote but didn't buy) as previous shoppers. Pushed to the same pipeline, tagged PREVIOUS SHOPPER, opportunity named "PREVIOUS SHOPPER: ...". No enrichment. Leads that came in during the quiet period below are skipped.
+      </label>
       <p class="text-xs text-surface-500">Only clients whose first signal is in the last 3 days${selected.ghlPush && selected.pushSince ? ' and after ' + esc(new Date(selected.pushSince).toLocaleString('en-US', { timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })) + ' (when push was turned on)' : ' and after push is turned on'} are pushed the first time. Earlier ones stay on the dashboard only. A person with several sales counts as one customer.</p>
       <div>
         <p class="label">Contact limits</p>

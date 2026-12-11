@@ -192,7 +192,7 @@ async function refreshKeys(id) {
 
 async function nextContact(user) {
   const o = await Owner.findOne({
-    accountId: user._id, contactId: { $nin: [null, ''] },
+    accountId: user._id, contactId: { $nin: [null, ''] }, kind: { $ne: 'shopper' },
     $or: [{ contactFetchedAt: null }, { contactFetchedAt: { $lt: new Date(Date.now() - CONTACT_REFRESH_DAYS * DAY) } }]
   }).select('_id contactId').lean();
   if (!o) return false;
@@ -241,7 +241,7 @@ function pickAddr(rec) {
 
 async function nextEnrich(user) {
   const o = await Owner.findOne({
-    accountId: user._id,
+    accountId: user._id, kind: { $ne: 'shopper' },
     $or: [{ enrichStatus: 'pending' }, { enrichedAt: { $lt: new Date(Date.now() - ENRICH_REFRESH_DAYS * DAY) } }]
   }).lean();
   if (!o) return false;
@@ -533,7 +533,11 @@ function scoreOf(sigs, now) {
 
 async function rollup(user) {
   const now = Date.now();
-  const owners = await Owner.find({ accountId: user._id }).select('_id signals').lean();
+  // owners with no signals and nothing flagged would roll up to all-empty: skip them (17K+ previous shoppers)
+  const owners = await Owner.find({ accountId: user._id, $or: [
+    { 'signals.0': { $exists: true } }, { inMarketNow: true }, { onWebsite30d: true }, { possibleNow: true },
+    { reactivatedAt: { $ne: null } }, { lastActiveAt: { $ne: null } }, { score: { $gt: 0 } }
+  ] }).select('_id signals').lean();
   const sales = await latestSaleIndex(user);
   const blackout = rules(user).blackoutDays * DAY;
   const medium = pushesMedium(user);
@@ -565,6 +569,62 @@ async function rollup(user) {
   }
 }
 
+// ---------------------------------------------------------------- previous shoppers
+
+/**
+ * One page of the account's GHL contacts as previous shoppers: every contact
+ * that is not a sold client, not DND and has an email or phone. Matched on
+ * email/phone only (no enrichment). Returns false when all pages are done.
+ */
+async function nextShopperPage(user) {
+  const s = user.ownersSync, c = user.owners;
+  const st = s.shopperStats || (s.shopperStats = {});
+  if (st.done) return false;
+  const page = await ghl.listContactsPage(c.ghlLocationId, s.shopperNext);
+  const ids = page.contacts.map(x => x.id).filter(Boolean);
+  const sold = new Set((await Owner.find({ accountId: user._id, kind: { $ne: 'shopper' }, contactId: { $in: ids } }).select('contactId').lean()).map(x => x.contactId));
+  const ops = [];
+  for (const x of page.contacts) {
+    st.seen = (st.seen || 0) + 1;
+    if (!x.id || sold.has(x.id)) { st.sold = (st.sold || 0) + 1; continue; }
+    if (x.dnd) { st.dnd = (st.dnd || 0) + 1; continue; }
+    const o = {
+      firstName: x.firstName || '', lastName: x.lastName || '',
+      email: String(x.email || '').toLowerCase(), phone: x.phone || '',
+      address: x.address1 || '', city: x.city || '', state: x.state || '', zip: x.postalCode || ''
+    };
+    if (!o.email && !o.phone) { st.noContact = (st.noContact || 0) + 1; continue; }
+    st.kept = (st.kept || 0) + 1;
+    ops.push({ updateOne: {
+      filter: { accountId: user._id, kind: 'shopper', contactId: x.id },
+      update: {
+        $set: { ...o, matchKeys: ownerKeys(o), source: 'ghl-contact', leadAt: x.dateAdded ? new Date(x.dateAdded) : null, contactFetchedAt: new Date() },
+        $setOnInsert: { externalId: 'contact:' + x.id, enrichStatus: 'not_found' }
+      },
+      upsert: true
+    } });
+  }
+  if (ops.length) {
+    const r = await Owner.bulkWrite(ops, { ordered: false });
+    st.created = (st.created || 0) + (r.upsertedCount || 0);
+  }
+  s.shopperNext = page.next;
+  if (!page.next) st.done = true;
+  user.markModified('ownersSync');
+  s.lastStepAt = new Date();
+  await user.save();
+  return true;
+}
+
+/** A previous shopper who has since bought is a sold client now: drop the shopper copy. */
+async function finishShoppers(user) {
+  const st = user.ownersSync.shopperStats || {};
+  const soldIds = await Owner.distinct('contactId', { accountId: user._id, kind: { $ne: 'shopper' }, contactId: { $nin: [null, ''] } });
+  const r = await Owner.deleteMany({ accountId: user._id, kind: 'shopper', contactId: { $in: soldIds } });
+  const total = await Owner.countDocuments({ accountId: user._id, kind: 'shopper' });
+  return `previous shoppers: ${(st.seen || 0).toLocaleString()} GHL contacts checked, ${total.toLocaleString()} watched (${st.created || 0} new; skipped ${st.sold || 0} sold, ${st.dnd || 0} DND, ${st.noContact || 0} no email/phone)` + (r.deletedCount ? `, ${r.deletedCount} moved to sold` : '');
+}
+
 // ---------------------------------------------------------------- push to GHL
 
 function canPush(user) {
@@ -592,12 +652,13 @@ function signalLabel(o) {
 
 function noteBody(o, n = 1) {
   const sigs = (o.signals || []).slice().sort((a, b) => new Date(b.lastAt || b.firstAt) - new Date(a.lastAt || a.firstAt));
-  const lines = [`RE-ACTIVE CLIENT - ${signalLabel(o)}, first signal ${fmtDay(o.reactivatedAt)}` + (o.score ? ` · buyer score ${o.score}/100` : '')];
+  const lines = [`${o.kind === 'shopper' ? 'PREVIOUS SHOPPER (requested a quote, did not buy)' : 'RE-ACTIVE CLIENT'} - ${signalLabel(o)}, first signal ${fmtDay(o.reactivatedAt)}` + (o.score ? ` · buyer score ${o.score}/100` : '')];
   if (n > 1) lines.push(`Shopping again - Buyer Radar push #${n} for this customer (earlier pushes are in the notes above).`);
   if ((o.topics || []).length) lines.push('Researching: ' + o.topics.join(', '));
   const bought = [o.deal || 'vehicle', o.soldAt ? 'sold ' + fmtDay(o.soldAt) : '', o.salesperson ? 'salesperson ' + o.salesperson : '', o.dealership || '']
     .filter(Boolean).join(' · ');
-  lines.push('Bought: ' + bought);
+  if (o.kind === 'shopper') lines.push('Original lead: ' + (o.leadAt ? fmtDay(o.leadAt) : 'date unknown'));
+  else lines.push('Bought: ' + bought);
   for (const x of sigs.slice(0, 3)) {
     if (x.type === 'website') {
       lines.push(`Website: ${x.visits || 1} visit(s), last ${fmtDay(x.lastAt)}${x.lastPage ? ' - ' + x.lastPage : ''}${x.matchedOn ? ' (matched on ' + x.matchedOn + ')' : ''}`);
@@ -694,6 +755,7 @@ async function holdReason(user, o, records, contactId) {
   if (records.some(x => x.doNotContact)) return 'marked do not contact';
   const sale = Math.max(0, ...records.map(saleTime));
   if (sale && now - sale < r.blackoutDays * DAY) return `bought within the last ${r.blackoutDays} days`;
+  if (o.kind === 'shopper' && o.leadAt && now - new Date(o.leadAt).getTime() < r.blackoutDays * DAY) return `lead came in within the last ${r.blackoutDays} days`;
   const pushes = pushTimes(records);
   if (pushes.length && now - pushes[0] < r.cooldownDays * DAY) return `pushed within the last ${r.cooldownDays} days`;
   if (pushes.filter(t => now - t < 365 * DAY).length >= r.maxPerYear) return `already pushed ${r.maxPerYear}x in 12 months`;
@@ -764,11 +826,12 @@ async function nextPush(user) {
     if (reason) return holdBack(user, o, reason);
     const n = pushTimes(records).length + 1;
     const med = mediumOnly(o);
-    await ghl.addTags(contactId, [c.reactiveTag || 'RE-ACTIVE CLIENT'].concat(med ? ['RE-ACTIVE MEDIUM'] : []));
+    const shopper = o.kind === 'shopper';
+    await ghl.addTags(contactId, [shopper ? 'PREVIOUS SHOPPER' : (c.reactiveTag || 'RE-ACTIVE CLIENT')].concat(med ? [shopper ? 'PREVIOUS SHOPPER MEDIUM' : 'RE-ACTIVE MEDIUM'] : []));
     await ghl.addNote(contactId, noteBody(o, n));
     const opp = await ghl.upsertOpportunity({
       locationId: c.ghlLocationId, pipelineId: s.pushPipelineId, pipelineStageId: s.pushStageId,
-      contactId, status: 'open', name: `${med ? 'RE-ACTIVE (MEDIUM)' : 'RE-ACTIVE'}: ${fullName(o)}${o.deal ? ' - ' + o.deal : ''}`
+      contactId, status: 'open', name: `${shopper ? 'PREVIOUS SHOPPER' : 'RE-ACTIVE'}${med ? ' (MEDIUM)' : ''}: ${fullName(o)}${o.deal ? ' - ' + o.deal : ''}`
     });
     // the push counts for every sale record of this person (cooldown and yearly cap are per person)
     const at = new Date();
@@ -905,6 +968,8 @@ async function runStep(user, deadline, opts = {}) {
     s.pushOwnPipelines = [];
     s.pushSoldStage = '';
     s.convCheckOff = false;
+    s.shopperNext = null;
+    s.shopperStats = {};
   }
 
   try {
@@ -915,7 +980,10 @@ async function runStep(user, deadline, opts = {}) {
         if (!ghl.configured()) notes.push('GHL not connected yet (GHL_API_TOKEN missing) - skipped GHL import');
         else if (!useGhl) notes.push('No GHL location for this account - working uploaded customers only');
         else { notes.push(await importFromGhl(user)); s.lastImportAt = new Date(); }
-        s.phase = useGhl ? 'contacts' : (al.configured() ? 'enrich' : 'website');
+        s.phase = useGhl ? (user.owners.importShoppers ? 'shoppers' : 'contacts') : (al.configured() ? 'enrich' : 'website');
+      } else if (s.phase === 'shoppers') {
+        if (!(await nextShopperPage(user))) { notes.push(await finishShoppers(user)); s.phase = 'contacts'; }
+        else continue; // saved per page below
       } else if (s.phase === 'contacts') {
         if (!(await nextContact(user))) s.phase = al.configured() ? 'enrich' : 'website';
         else continue; // no save per contact
@@ -982,4 +1050,4 @@ async function progress(user) {
   return { total, contactsLeft, enrichLeft, pushLeft };
 }
 
-module.exports = { personRecords, runStep, progress, rollup, rules, pushQuery, holdReason, pushesMedium, mediumOnly, pushTimes, saleTime, audienceList, autoConfigureRadar, qualifies, scoreOf, isStrong, ownerKeys, lookup, visitorKeys, WEBSITE_GRACE_DAYS, IN_MARKET_GRACE_DAYS };
+module.exports = { personRecords, runStep, progress, rollup, rules, pushQuery, holdReason, pushesMedium, mediumOnly, nextShopperPage, noteBody, pushTimes, saleTime, audienceList, autoConfigureRadar, qualifies, scoreOf, isStrong, ownerKeys, lookup, visitorKeys, WEBSITE_GRACE_DAYS, IN_MARKET_GRACE_DAYS };

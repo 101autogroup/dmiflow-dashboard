@@ -81,7 +81,7 @@ async function track(user, { now = new Date() } = {}) {
   const seen = new Set();
 
   // ---------------------------------------------------------------- 1. matches active today
-  const active = await Owner.find({ accountId: acc, sample: { $ne: true }, $or: [{ inMarketNow: true }, { possibleNow: true }, { onWebsite30d: true }] }).lean();
+  const active = await Owner.find({ accountId: acc, sample: { $ne: true }, kind: { $ne: 'shopper' }, $or: [{ inMarketNow: true }, { possibleNow: true }, { onWebsite30d: true }] }).lean();
   for (const o of active) {
     const { records, contactId, person } = await personOf(user, o);
     if (seen.has(person)) continue;
@@ -130,7 +130,7 @@ async function track(user, { now = new Date() } = {}) {
 
   // ---------------------------------------------------------------- 1b. every GHL push ever made, even if
   // the person is no longer matching (pushes from before the log started, or signals that ended)
-  const pushedOwners = await Owner.find({ accountId: acc, sample: { $ne: true }, ghlPushedAt: { $ne: null }, ghlPushError: { $in: [null, ''] } }).lean();
+  const pushedOwners = await Owner.find({ accountId: acc, sample: { $ne: true }, kind: { $ne: 'shopper' }, ghlPushedAt: { $ne: null }, ghlPushError: { $in: [null, ''] } }).lean();
   for (const o of pushedOwners) {
     const { records, contactId, person } = await personOf(user, o);
     if (seen.has(person)) continue;
@@ -227,7 +227,7 @@ async function track(user, { now = new Date() } = {}) {
   }
 
   // ---------------------------------------------------------------- 4. baseline: repeat sales with no match
-  const recent = await Owner.find({ accountId: acc, sample: { $ne: true }, soldAt: { $gte: new Date(now - 14 * DAY) } }).lean();
+  const recent = await Owner.find({ accountId: acc, sample: { $ne: true }, kind: { $ne: 'shopper' }, soldAt: { $gte: new Date(now - 14 * DAY) } }).lean();
   for (const o of recent) {
     const { records, contactId, person } = await personOf(user, o);
     const earlier = records.filter(x => x.soldAt && new Date(x.soldAt) < new Date(new Date(o.soldAt).getTime() - 30 * DAY));

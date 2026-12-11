@@ -13,6 +13,8 @@ const mongoose = require('mongoose');
  *   website   - identified by the account's visitor pixel after their sale
  *   in_market - present in the account's in-market AudienceLab audience
  */
+// kind: 'sold' = past buyer (default); 'shopper' = previous shopper - any GHL
+// contact who requested a quote but is not a sold client (optional per account)
 const signalSchema = new mongoose.Schema({
   type: { type: String, enum: ['website', 'in_market'], required: true },
   // pixel visitor id, or audience id - one signal per source
@@ -80,6 +82,8 @@ const ownerSchema = new mongoose.Schema({
     zip: String
   },
 
+  kind: { type: String, default: 'sold', index: true }, // sold | shopper
+  leadAt: Date, // shopper: when the contact came in (GHL dateAdded)
   matchKeys: { type: [String], index: true },
 
   signals: { type: [signalSchema], default: [] },

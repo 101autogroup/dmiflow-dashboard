@@ -74,6 +74,18 @@ async function listOpportunities(locationId, pipelineId, stageId) {
   return all.filter(o => o && o.id && !seen.has(o.id) && seen.add(o.id) && (!stageId || o.pipelineStageId === stageId));
 }
 
+/**
+ * One page of the location's contacts (100), oldest cursor first.
+ * Pass the returned `next` back in to continue; next is null at the end.
+ */
+async function listContactsPage(locationId, next) {
+  const r = await ghl('/contacts/', { locationId, limit: 100, startAfterId: next && next.id, startAfter: next && next.at });
+  const contacts = r.contacts || [];
+  const meta = r.meta || {};
+  const more = contacts.length === 100 && meta.startAfterId;
+  return { contacts, total: meta.total, next: more ? { id: meta.startAfterId, at: meta.startAfter } : null };
+}
+
 /** One opportunity by id (stage, status), or null if deleted. */
 async function getOpportunity(id) {
   try { const r = await ghl('/opportunities/' + encodeURIComponent(id)); return r.opportunity || null; }
@@ -148,7 +160,7 @@ async function sendEmail(contactId, subject, html) {
   return ghl('/conversations/messages', {}, 'POST', { type: 'Email', contactId, subject, html });
 }
 
-module.exports = {
+module.exports = { listContactsPage,
   getPipelines, findPipeline, listOpportunities, getContact, getOpportunity,
   openOpportunitiesForContact, lastMessageAt, isDnd,
   findContact, upsertContact, addTags, addNote, upsertOpportunity, sendEmail,

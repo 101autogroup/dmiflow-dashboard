@@ -56,7 +56,8 @@ const userSchema = new mongoose.Schema({
     },
     // Push newly re-active clients back into GHL
     ghlPush: { type: Boolean, default: false },
-    pushMedium: { type: Boolean, default: false }, // also push medium-intent (email/phone matched) shoppers
+    pushMedium: { type: Boolean, default: false },
+    importShoppers: { type: Boolean, default: false }, // also watch every other GHL contact as a previous shopper // also push medium-intent (email/phone matched) shoppers
     // Clients whose first signal is before this are never pushed (the backlog when push was turned on)
     pushSince: Date,
     reactivePipelineName: { type: String, default: 'Re-Active Clients', trim: true },
@@ -89,6 +90,8 @@ const userSchema = new mongoose.Schema({
     audienceRuns: { type: mongoose.Schema.Types.Mixed, default: {} },
     // ownerId -> strongest match key seen this run (shown as "Matched on ...")
     audienceHow: { type: mongoose.Schema.Types.Mixed, default: {} },
+    shopperNext: { type: mongoose.Schema.Types.Mixed, default: null }, // GHL contacts paging cursor
+    shopperStats: { type: mongoose.Schema.Types.Mixed, default: {} },
     lastError: { type: String, default: '' },
     summary: { type: String, default: '' },
     // GHL push target for this run, and what was pushed

@@ -221,7 +221,7 @@
   <!-- KPIs -->
   <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
     <div class="kpi">
-      <p class="stat-label">Sold clients watched</p>
+      <p class="stat-label">${filters.list === 'shoppers' ? 'Previous shoppers watched' : 'Sold clients watched'}</p>
       <p class="kpi-value">${stats.total.toLocaleString()}</p>
       <p class="text-xs text-surface-500 mt-1">${stats.enrichedFound.toLocaleString()} with refreshed contact info</p>
     </div>
@@ -280,9 +280,16 @@
         <input type="text" name="search" value="${esc(filters.search)}" placeholder="Name, email, phone, deal" class="input py-2.5">
       </div>
       <div>
+        <label class="label">List</label>
+        <select name="list" class="input py-2.5">
+          <option value="" ${!filters.list ? 'selected' : ''}>Sold clients</option>
+          <option value="shoppers" ${filters.list === 'shoppers' ? 'selected' : ''}>Previous shoppers</option>
+        </select>
+      </div>
+      <div>
         <label class="label">Show</label>
         <select name="show" class="input py-2.5">
-          <option value="" ${!filters.show ? 'selected' : ''}>All sold clients</option>
+          <option value="" ${!filters.show ? 'selected' : ''}>All</option>
           <option value="market" ${filters.show === 'market' ? 'selected' : ''}>Shopping now</option>
           <option value="site" ${filters.show === 'site' ? 'selected' : ''}>On website (30 days)</option>
           <option value="active" ${filters.show === 'active' ? 'selected' : ''}>Any signal ever</option>

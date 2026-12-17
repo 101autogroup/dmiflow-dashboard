@@ -297,12 +297,49 @@
           <option value="quiet" ${filters.show === 'quiet' ? 'selected' : ''}>No signal yet</option>
         </select>
       </div>
+      <div>
+        <label class="label">Date</label>
+        <select name="dateBy" class="input py-2.5">
+          <option value="last" ${filters.dateBy === 'last' ? 'selected' : ''}>Last active</option>
+          <option value="first" ${filters.dateBy === 'first' ? 'selected' : ''}>First signal</option>
+          <option value="sold" ${filters.dateBy === 'sold' ? 'selected' : ''}>Sold date</option>
+        </select>
+      </div>
+      <div>
+        <label class="label">When</label>
+        <select name="range" class="input py-2.5" onchange="document.getElementById('radar-custom-dates').classList.toggle('hidden', this.value !== 'custom')">
+          <option value="" ${!filters.range ? 'selected' : ''}>Any time</option>
+          <option value="today" ${filters.range === 'today' ? 'selected' : ''}>Today</option>
+          <option value="7" ${filters.range === '7' ? 'selected' : ''}>Last 7 days</option>
+          <option value="30" ${filters.range === '30' ? 'selected' : ''}>Last 30 days</option>
+          <option value="90" ${filters.range === '90' ? 'selected' : ''}>Last 90 days</option>
+          <option value="custom" ${filters.range === 'custom' ? 'selected' : ''}>Custom dates&hellip;</option>
+        </select>
+      </div>
+      <div>
+        <label class="label">Sort</label>
+        <select name="sort" class="input py-2.5">
+          <option value="" ${!filters.sort ? 'selected' : ''}>Best score</option>
+          <option value="new" ${filters.sort === 'new' ? 'selected' : ''}>Newest date first</option>
+          <option value="old" ${filters.sort === 'old' ? 'selected' : ''}>Oldest date first</option>
+        </select>
+      </div>
       <div class="flex gap-2 justify-end">
         <a href="/owners${acctQs ? '?' + esc(acctQs) : ''}" class="btn btn-secondary text-sm py-2">Clear</a>
         <button type="submit" class="btn btn-primary text-sm py-2">Apply</button>
       </div>
+      <div id="radar-custom-dates" class="col-span-2 md:col-span-4 grid grid-cols-2 md:grid-cols-4 gap-3 ${filters.range === 'custom' ? '' : 'hidden'}">
+        <div>
+          <label class="label">From</label>
+          <input type="date" name="from" value="${esc(filters.from)}" class="input py-2">
+        </div>
+        <div>
+          <label class="label">To</label>
+          <input type="date" name="to" value="${esc(filters.to)}" class="input py-2">
+        </div>
+      </div>
     </form>
-    <p class="text-sm text-surface-400 mt-3">${pagination.total.toLocaleString()} ${pagination.total === 1 ? 'customer' : 'customers'}</p>
+    <p class="text-sm text-surface-400 mt-3">${pagination.total.toLocaleString()} ${pagination.total === 1 ? 'customer' : 'customers'}${filters.range || filters.sort ? ' &middot; by ' + esc(dateLabel.toLowerCase()) + (filters.sort === 'new' ? ', newest first' : filters.sort === 'old' ? ', oldest first' : '') : ''}</p>
   </div>
 
   <!-- Table -->
@@ -313,11 +350,11 @@
           <th>Customer</th>
           <th>Score</th>
           <th>Status</th>
-          <th>First signal</th>
-          <th>Last active</th>
+          <th><a href="${esc(sortLinks.first.href)}" class="hover:text-brand-300 whitespace-nowrap" title="Sort by this date">First signal${sortLinks.first.arrow}</a></th>
+          <th><a href="${esc(sortLinks.last.href)}" class="hover:text-brand-300 whitespace-nowrap" title="Sort by this date">Last active${sortLinks.last.arrow}</a></th>
           <th>Contact</th>
           <th>Deal</th>
-          <th>Sold</th>
+          <th><a href="${esc(sortLinks.sold.href)}" class="hover:text-brand-300 whitespace-nowrap" title="Sort by this date">Sold${sortLinks.sold.arrow}</a></th>
           <th></th>
         </tr>
       </thead>

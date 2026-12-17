@@ -107,8 +107,59 @@ function maskRow(r) {
   return { ...r, phone: '', email: '', moreEmails: 0, masked: true };
 }
 
+// Date filter + sort. Dates are Pacific days (YYYY-MM-DD), inclusive.
+const DATE_FIELDS = { last: 'lastActiveAt', first: 'reactivatedAt', sold: 'soldAt' };
+const DATE_LABELS = { last: 'Last active', first: 'First signal', sold: 'Sold date' };
+const RANGES = ['today', '7', '30', '90', 'custom'];
+const YMD = /^\d{4}-\d{2}-\d{2}$/;
+
+function pacificMidnight(ymd) {
+  const [y, m, d] = ymd.split('-').map(Number);
+  const guess = Date.UTC(y, m - 1, d, 8); // midnight PST
+  const hour = Number(new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric', hourCycle: 'h23' }).format(new Date(guess)));
+  return new Date(guess - hour * 3600000); // shifts to midnight PDT in summer
+}
+function pacificToday() {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles' }).format(new Date());
+}
+
+function parseDateFilters(q) {
+  const dateBy = DATE_FIELDS[q.dateBy] ? q.dateBy : 'last';
+  const range = RANGES.includes(q.range) ? q.range : '';
+  const from = YMD.test(q.from || '') ? q.from : '';
+  const to = YMD.test(q.to || '') ? q.to : '';
+  const sort = ['new', 'old'].includes(q.sort) ? q.sort : '';
+  return { dateBy, range, from, to, sort };
+}
+
+function dateRange(df) {
+  if (!df.range) return null;
+  const r = {};
+  if (df.range === 'today') r.$gte = pacificMidnight(pacificToday());
+  else if (df.range === 'custom') {
+    if (df.from) r.$gte = pacificMidnight(df.from);
+    if (df.to) { // up to the end of that Pacific day
+      const [y, m, d] = df.to.split('-').map(Number);
+      r.$lt = pacificMidnight(new Date(Date.UTC(y, m - 1, d + 1)).toISOString().slice(0, 10));
+    }
+  } else r.$gte = new Date(Date.now() - Number(df.range) * DAY);
+  return Object.keys(r).length ? r : null;
+}
+
+function buildSort(q) {
+  const df = parseDateFilters(q);
+  if (!df.sort) return { score: -1, lastActiveAt: -1, possibleLastAt: -1, soldAt: -1 };
+  return { [DATE_FIELDS[df.dateBy]]: df.sort === 'new' ? -1 : 1, score: -1 };
+}
+
 function buildFilter(accountId, q) {
   const f = { accountId, kind: q.list === 'shoppers' ? 'shopper' : { $ne: 'shopper' } };
+  const df = parseDateFilters(q);
+  const field = DATE_FIELDS[df.dateBy];
+  const range = dateRange(df);
+  // Sorting or filtering by a date only lists people who have that date
+  const dateCond = range ? range : (df.sort ? { $ne: null } : null);
+  if (dateCond) f.$and = [{ [field]: dateCond }];
   if (q.show === 'market') f.inMarketNow = true;
   else if (q.show === 'site') f.onWebsite30d = true;
   else if (q.show === 'active') f.reactivatedAt = { $ne: null };
@@ -138,7 +189,7 @@ router.get('/', requireAuth, async (req, res) => {
   try {
     const { me, account, accounts } = await resolveAccount(req);
     const isAdmin = me && me.role === 'admin';
-    const filters = { list: req.query.list === 'shoppers' ? 'shoppers' : '', search: req.query.search || '', show: ['market', 'site', 'active', 'quiet', 'possible'].includes(req.query.show) ? req.query.show : '' };
+    const filters = { list: req.query.list === 'shoppers' ? 'shoppers' : '', search: req.query.search || '', show: ['market', 'site', 'active', 'quiet', 'possible'].includes(req.query.show) ? req.query.show : '', ...parseDateFilters(req.query) };
     if (!account) {
       return res.render('owners/index', { title: 'Buyer Radar', esc, notSetUp: true, isAdmin, accounts: [], filters, isDemo: false, demoInfo: null });
     }
@@ -153,7 +204,7 @@ router.get('/', requireAuth, async (req, res) => {
       Owner.countDocuments({ ...base, reactivatedAt: { $gte: monthAgo } }),
       Owner.countDocuments({ ...base, enrichStatus: 'found' }),
       Owner.find(buildFilter(account._id, filters))
-        .sort({ score: -1, lastActiveAt: -1, possibleLastAt: -1, soldAt: -1 }).skip((page - 1) * PAGE_SIZE).limit(PAGE_SIZE).lean(),
+        .sort(buildSort(filters)).skip((page - 1) * PAGE_SIZE).limit(PAGE_SIZE).lean(),
       Owner.find({ ...base, $or: [{ inMarketNow: true }, { onWebsite30d: true }] }).sort({ score: -1, lastActiveAt: -1 }).limit(6).lean(),
       Owner.countDocuments({ ...base, possibleNow: true })
     ]);
@@ -177,7 +228,22 @@ router.get('/', requireAuth, async (req, res) => {
     if (filters.list) qs.set('list', filters.list);
     if (filters.search) qs.set('search', filters.search);
     if (filters.show) qs.set('show', filters.show);
+    if (filters.range) qs.set('range', filters.range);
+    if (filters.range && filters.dateBy !== 'last') qs.set('dateBy', filters.dateBy);
+    if (filters.range === 'custom' && filters.from) qs.set('from', filters.from);
+    if (filters.range === 'custom' && filters.to) qs.set('to', filters.to);
+    if (filters.sort) { qs.set('sort', filters.sort); if (filters.dateBy !== 'last') qs.set('dateBy', filters.dateBy); }
     if (isAdmin) qs.set('account', String(account._id));
+    // Clickable column headers: newest first, click again for oldest first
+    const sortLinks = {};
+    for (const key of Object.keys(DATE_FIELDS)) {
+      const h = new URLSearchParams(qs);
+      const active = filters.sort && filters.dateBy === key;
+      h.set('dateBy', key);
+      h.set('sort', active && filters.sort === 'new' ? 'old' : 'new');
+      sortLinks[key] = { href: '/owners?' + h.toString(), arrow: active ? (filters.sort === 'new' ? ' ↓' : ' ↑') : '' };
+    }
+    const dateLabel = DATE_LABELS[filters.dateBy];
 
     res.render('owners/index', {
       title: 'Buyer Radar', esc, notSetUp: false, isAdmin,
@@ -185,7 +251,7 @@ router.get('/', requireAuth, async (req, res) => {
       accounts: accounts.map(a => ({ id: String(a._id), name: a.name, label: a.pixelLabel || '' })),
       accountId: String(account._id),
       accountName: account.name,
-      filters, acctQs, qs: qs.toString(),
+      filters, acctQs, qs: qs.toString(), sortLinks, dateLabel,
       owners: list.map(rowFn),
       recent: recent.map(rowFn),
       isDemo, demoInfo,
@@ -249,7 +315,7 @@ router.get('/export.csv', requireAuth, async (req, res) => {
     const { me, account } = await resolveAccount(req);
     if (!account) return res.redirect('/owners');
     if (demo.isDemo(account) && me.role !== 'admin') return res.redirect('/owners');
-    const list = await Owner.find(buildFilter(account._id, req.query)).sort({ score: -1, lastActiveAt: -1, soldAt: -1 }).limit(20000).lean();
+    const list = await Owner.find(buildFilter(account._id, req.query)).sort(buildSort(req.query)).limit(20000).lean();
     const cols = ['First Name', 'Last Name', 'Deal', 'Stage', 'Sold Date', 'Status', 'Buyer Score', 'Intent', 'Researching', 'Reactivated', 'Last Active', 'Email', 'Other Emails', 'Phone', 'Other Phones', 'Address', 'City', 'State', 'ZIP', 'Website Visits', 'Last Page', 'Salesperson', 'Dealership', 'Purchases', 'Do Not Contact', 'Notes', 'Source'];
     const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
     const lines = [cols.map(q).join(',')];

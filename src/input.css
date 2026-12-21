@@ -164,7 +164,7 @@
     @apply text-brand-400 bg-brand-500/10;
   }
   
-  /* dmiflow.com details */
+  /* emilytix.com details */
   .eyebrow {
     @apply font-mono text-[11px] font-bold uppercase tracking-[.2em] text-brand-500 inline-flex items-center gap-2.5;
   }

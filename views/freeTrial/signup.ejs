@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Start Buyer Radar | Emilytix</title>
+  <link rel="stylesheet" href="/css/output.css">
+  <link rel="icon" href="/favicon.ico" sizes="48x48">
+  <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+</head>
+<body class="min-h-screen flex items-center justify-center p-4">
+  <div class="fixed inset-0 -z-10">
+    <div class="absolute inset-0 bg-gradient-to-br from-surface-950 via-surface-900 to-surface-950"></div>
+    <div class="absolute inset-0 opacity-30" style="background-image: radial-gradient(circle at 1px 1px, rgba(255, 138, 43, 0.10) 1px, transparent 0); background-size: 40px 40px;"></div>
+    <div class="absolute top-0 left-1/4 w-96 h-96 bg-brand-500/10 rounded-full blur-3xl"></div>
+  </div>
+
+  <div class="w-full max-w-lg py-8">
+    <div class="text-center mb-6">
+      <span class="inline-flex items-center gap-3 mb-5"><img src="/brand/emilytix-mark.svg" alt="" class="w-10 h-10 rounded-full"><span class="font-display text-2xl font-bold text-white">emily<span class="text-brand-500">tix</span></span></span>
+      <h1 class="text-2xl font-bold text-surface-50">Start Buyer Radar: <%= days %> days free</h1>
+      <p class="text-surface-400 mt-2">Create your account, then finish a short setup so Emily can start watching your past customers.</p>
+    </div>
+
+    <div class="card">
+      <% if (error) { %>
+      <div class="mb-5 p-4 bg-red-500/10 border border-red-500/20 rounded-lg"><p class="text-sm text-red-400"><%= error %></p></div>
+      <% } %>
+
+      <form action="/start/<%= key %>" method="POST" class="space-y-4">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label for="name" class="label">Name</label>
+            <input id="name" name="name" class="input" required autocomplete="name" value="<%= values.name || '' %>">
+          </div>
+          <div>
+            <label for="phone" class="label">Phone</label>
+            <input id="phone" name="phone" type="tel" class="input" required autocomplete="tel" value="<%= values.phone || '' %>">
+          </div>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label for="dealership" class="label">Dealership name</label>
+            <input id="dealership" name="dealership" class="input" required autocomplete="organization" value="<%= values.dealership || '' %>">
+          </div>
+          <div>
+            <label for="title" class="label">Title</label>
+            <input id="title" name="title" class="input" required autocomplete="organization-title" placeholder="GM, owner, sales manager" value="<%= values.title || '' %>">
+          </div>
+        </div>
+        <div>
+          <label for="email" class="label">Email</label>
+          <input id="email" name="email" type="email" class="input" required autocomplete="email" placeholder="you@yourdealership.com" value="<%= values.email || '' %>">
+        </div>
+        <div>
+          <label for="password" class="label">Password <span class="text-surface-500 font-normal">(for my.emilytix.com)</span></label>
+          <input id="password" name="password" type="password" class="input" required minlength="8" autocomplete="new-password" placeholder="At least 8 characters">
+        </div>
+        <button type="submit" class="btn btn-primary w-full">Create account and continue</button>
+      </form>
+      <p class="mt-4 text-xs text-surface-500 text-center">No payment today. Your first <%= days %> days of Buyer Radar are free.</p>
+    </div>
+  </div>
+</body>
+</html>

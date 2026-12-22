@@ -29,9 +29,9 @@ router.get('/', async (req, res) => {
   try {
     const filters = store.parseFilters(req.query);
     const page = Math.min(100000, Math.max(1, parseInt(req.query.page, 10) || 1));
-    const [info, found] = await Promise.all([store.overview(), store.search(filters, page, PAGE_SIZE)]);
+    const [info, found, days] = await Promise.all([store.overview(), store.search(filters, page, PAGE_SIZE), store.dailyLog()]);
     res.render('admin/archive', {
-      title: 'Radar Archive', esc, fmtDay, fmtPhone, info, filters, rows: found.rows, total: found.total,
+      title: 'Radar Archive', esc, fmtDay, fmtPhone, info, days, filters, rows: found.rows, total: found.total,
       page, totalPages: Math.ceil(found.total / PAGE_SIZE), qs: queryString(filters), exportMax: EXPORT_MAX
     });
   } catch (err) {

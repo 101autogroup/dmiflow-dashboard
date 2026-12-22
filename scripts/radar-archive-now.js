@@ -6,6 +6,8 @@
  *
  *   cd /opt/radar-worker && git pull && node scripts/radar-archive-now.js
  *
+ * --republish: no download; copies today's saved shoppers to the dashboard again.
+ *
  * Safe to run again the same day. Refuses while the daily run is not finished.
  */
 require('dotenv').config();
@@ -25,7 +27,8 @@ const archive = require('../services/radarArchive');
 
   const accounts = await User.find({ 'owners.enabled': true, 'demo.isDemo': { $ne: true } });
   const auds = [...new Map(accounts.flatMap(u => owners.audienceList(u)).map(a => [a.id, a])).values()];
-  for (const aud of auds) {
+  if (process.argv.includes('--republish')) archive.republish(day);
+  else for (const aud of auds) {
     for (let page = 1; ; page++) {
       const r = await al.audiencePage(aud.id, page);
       if (page === 1 && !r.records.length) throw new Error(`${aud.name}: AudienceLab returned no records - try again later`);

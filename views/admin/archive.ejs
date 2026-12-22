@@ -62,7 +62,7 @@ const a = info.archive;
       <tbody>
         ${!rows.length ? '<tr><td colspan="7" class="text-center py-14 text-surface-400">No shoppers match these filters</td></tr>' : rows.map(s => `
         <tr>
-          <td><span class="font-medium text-surface-100">${esc([s.fn, s.ln].filter(Boolean).join(' ')) || 'No name'}</span><div class="text-xs text-surface-500">${esc([[s.ci, s.st].filter(Boolean).join(', '), s.z].filter(Boolean).join(' '))}</div></td>
+          <td><a href="/admin/archive/person/${encodeURIComponent(s._id)}${qs ? '?back=' + encodeURIComponent(qs + (page > 1 ? '&page=' + page : '')) : page > 1 ? '?back=page%3D' + page : ''}" class="font-medium text-surface-100 hover:text-brand-300 underline decoration-surface-600 underline-offset-4">${esc([s.fn, s.ln].filter(Boolean).join(' ')) || 'No name'}</a><div class="text-xs text-surface-500">${esc([[s.ci, s.st].filter(Boolean).join(', '), s.z].filter(Boolean).join(' '))}</div></td>
           <td class="text-sm">${s.ph ? `<span class="block text-surface-200 whitespace-nowrap tabular-nums select-all">${esc(fmtPhone(s.ph))}</span>` : ''}${s.em ? `<span class="block text-surface-400 truncate max-w-[220px] select-all">${esc(s.em)}</span>` : ''}${!s.ph && !s.em ? dash : ''}</td>
           <td class="whitespace-nowrap text-surface-300">${fmtDay(s.f)}</td>
           <td class="whitespace-nowrap text-surface-300">${fmtDay(s.l)}</td>

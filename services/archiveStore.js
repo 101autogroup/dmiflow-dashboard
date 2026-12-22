@@ -5,9 +5,15 @@
  *
  * Holds readable contact details: only ever expose behind requireAdmin.
  */
+const zlib = require('zlib');
 const mongoose = require('mongoose');
 
 const col = () => mongoose.connection.collection('radar_shoppers');
+// one person's full record as downloaded (gzipped JSON) plus the days they were seen
+const details = () => mongoose.connection.collection('radar_shopper_details');
+// Kept in the server's raw files only: using these to pick who gets an offer or
+// credit is a fair-lending problem, so they never reach the dashboard
+const WITHHELD = /ethnic|religion|credit_rating/i;
 const DAY_RX = /^\d{4}-\d{2}-\d{2}$/;
 const DAY = 86400000;
 const str = v => (typeof v === 'string' ? v.trim().slice(0, 120) : '');
@@ -27,6 +33,19 @@ function ensureIndexes() {
 function searchTerms(s) {
   const fn = String(s.fn || '').toLowerCase(), ln = String(s.ln || '').toLowerCase();
   return [...new Set([fn, ln, fn && ln ? fn + ' ' + ln : '', String(s.em || '').toLowerCase(), String(s.ph || '').replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '')].filter(Boolean))];
+}
+
+async function saveDetails(list) {
+  if (!list.length) return;
+  await details().bulkWrite(list.map(({ _id, data, days }) => ({
+    replaceOne: { filter: { _id }, upsert: true, replacement: { days, z: zlib.gzipSync(JSON.stringify(Object.fromEntries(Object.entries(data).filter(([k]) => !WITHHELD.test(k))))) } }
+  })), { ordered: false });
+}
+
+async function person(id) {
+  const [s, d] = await Promise.all([col().findOne({ _id: id }), details().findOne({ _id: id })]);
+  if (!s) return null;
+  return { ...s, days: (d && d.days) || [], data: d ? JSON.parse(zlib.gunzipSync(d.z.buffer)) : null };
 }
 
 async function save(list) {
@@ -113,4 +132,4 @@ async function dailyLog(limit = 60) {
   });
 }
 
-module.exports = { dailyLog, save, ensureIndexes, parseFilters, buildFilter, search, cursor, overview };
+module.exports = { saveDetails, person, dailyLog, save, ensureIndexes, parseFilters, buildFilter, search, cursor, overview };

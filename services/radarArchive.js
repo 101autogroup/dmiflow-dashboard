@@ -196,16 +196,20 @@ async function publishDay(db, day) {
   const days = db.prepare('SELECT count(*) c FROM (SELECT day FROM sightings WHERE shopper=? UNION SELECT day FROM earlier_days WHERE shopper=?)');
   const seenIn = db.prepare('SELECT DISTINCT audience FROM sightings WHERE shopper=?');
   const matched = db.prepare('SELECT DISTINCT dealership, account_id, customer_id, customer, matched_on FROM matches WHERE shopper=?');
-  let batch = [];
+  const history = db.prepare(`SELECT day, group_concat(audience) auds FROM sightings WHERE shopper=? GROUP BY day
+    UNION ALL SELECT day, '' FROM earlier_days WHERE shopper=? AND day NOT IN (SELECT day FROM sightings WHERE shopper=?) ORDER BY day DESC`);
+  let batch = [], full = [];
   for (const s of db.prepare('SELECT * FROM shoppers WHERE id IN (SELECT shopper FROM sightings WHERE day=?)').iterate(day)) {
     const list = seenIn.all(s.id).map(x => auds.get(x.audience)).filter(Boolean);
     const place = {};
-    for (const [k, v] of Object.entries(JSON.parse(s.data))) {
+    const data = JSON.parse(s.data);
+    for (const [k, v] of Object.entries(data)) {
       const m = k.match(/^(personal_)?(city|state)$/i);
       if (m && v && (m[1] || !place[m[2].toLowerCase()])) place[m[2].toLowerCase()] = String(v);
     }
     const customers = new Map();
     for (const m of matched.all(s.id)) if (!customers.has(m.customer_id)) customers.set(m.customer_id, m);
+    full.push({ _id: s.key, data, days: history.all(s.id, s.id, s.id).map(r => ({ d: r.day, t: r.auds ? r.auds.split(',').map(x => { const a = auds.get(Number(x)); return a ? a.topic || a.name : ''; }).filter(Boolean) : [] })) });
     batch.push({
       _id: s.key, fn: s.first_name, ln: s.last_name, em: s.email, ph: s.phone, ad: s.address, ci: place.city || '', st: place.state || '', z: s.zip,
       f: s.first_seen, l: s.last_seen, n: days.get(s.id, s.id).c,
@@ -213,9 +217,10 @@ async function publishDay(db, day) {
       d: [...new Set([...customers.values()].map(m => m.dealership))],
       c: [...customers.values()].map(m => ({ id: m.customer_id, ac: m.account_id, n: m.customer, on: m.matched_on }))
     });
-    if (batch.length === 1000) { await store.save(batch); batch = []; }
+    if (batch.length === 1000) { await store.save(batch); await store.saveDetails(full); batch = []; full = []; }
   }
   await store.save(batch);
+  await store.saveDetails(full);
 }
 
 function dirBytes(d) {
@@ -257,4 +262,7 @@ async function compile(day, accounts, since) {
   } finally { db.close(); }
 }
 
-module.exports = { savePage, compile, DIR };
+/** Have the next compile() copy a day to the dashboard again. */
+const republish = day => fs.rmSync(path.join(rawDir(day), 'published'), { force: true });
+
+module.exports = { republish, savePage, compile, DIR };

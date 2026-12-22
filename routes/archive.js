@@ -40,6 +40,74 @@ router.get('/', async (req, res) => {
   }
 });
 
+// ---------------------------------------------------------------- one person
+const GROUPS = [
+  ['Emails', /^(personal|business)_(verified_)?emails?$/],
+  ['Home and household', /^(personal_(address|city|state|zip4?)|skiptrace_(address|city|state|zip|name|exact_age|language_code)|age_range|gender|married|children|homeowner|income_range|net_worth|country_code)$/],
+  ['Work', /^(company_|job_title|department|seniority|headline|inferred_years|linkedin)/],
+  ['Education, interests and social', /^(education|interests|skills|social|facebook|twitter)/]
+];
+const LABELS = { zip: 'ZIP', zip4: 'ZIP+4', url: 'link', linkedin: 'LinkedIn', naics: 'NAICS', sic: 'SIC', uuid: 'AudienceLab ID', ip: 'IP address', sha256: 'SHA-256', dnc: 'DNC' };
+const label = k => { const s = k.toLowerCase().split('_').map(w => LABELS[w] || w).join(' ').replace(/^skiptrace /, 'public records '); return s[0].toUpperCase() + s.slice(1); };
+
+/** Any value as short lines of text. */
+function lines(v) {
+  if (v == null || v === '') return [];
+  if (typeof v === 'string') {
+    const t = v.trim();
+    if (/^[[{]/.test(t)) { try { return lines(JSON.parse(t)); } catch (_) { /* plain text */ } }
+    return t ? [t] : [];
+  }
+  if (Array.isArray(v)) return v.flatMap(lines);
+  if (typeof v === 'object') {
+    const parts = Object.entries(v).map(([k, x]) => [k, lines(x).join(', ')]).filter(([, x]) => x);
+    return parts.length ? [parts.map(([k, x]) => label(k) + ': ' + x).join(' \u00b7 ')] : [];
+  }
+  return [v === true ? 'Yes' : v === false ? 'No' : String(v)];
+}
+
+const split = v => lines(v).flatMap(s => s.split(/[,;|]/)).map(s => s.trim()).filter(Boolean);
+const digits = p => String(p).replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '');
+
+/** Every number once, with what kind it is and whether it is on a Do Not Call list. */
+function phones(low) {
+  const out = new Map();
+  for (const [k, kind] of [['mobile_phone', 'Mobile'], ['personal_phone', 'Personal'], ['skiptrace_wireless_numbers', 'Mobile (public records)'], ['skiptrace_landline_numbers', 'Landline'], ['direct_number', 'Direct'], ['valid_phones', 'Verified'], ['company_phone', 'Employer main line']]) {
+    const nums = split(low[k]), flags = split(low[k.startsWith('skiptrace') ? 'skiptrace_dnc' : k + '_dnc']);
+    nums.forEach((n, i) => {
+      const id = digits(n);
+      if (!id) return;
+      const row = out.get(id) || { number: fmtPhone(n), kinds: [], dnc: null };
+      if (!row.kinds.includes(kind)) row.kinds.push(kind);
+      // one flag for several numbers covers them all; any Yes wins over a No
+      const f = flags.length === nums.length ? flags[i] : flags.some(x => /^(y|yes|true|1)$/i.test(x)) ? 'y' : flags[0];
+      if (f != null) row.dnc = row.dnc === true || /^(y|yes|true|1)$/i.test(f) ? true : /^(n|no|false|0)$/i.test(f) ? false : row.dnc;
+      out.set(id, row);
+    });
+  }
+  return [...out.values()];
+}
+
+router.get('/person/:id', async (req, res) => {
+  try {
+    const s = await store.person(String(req.params.id).slice(0, 300));
+    if (!s) return res.status(404).render('error', { title: 'Not found', message: 'This shopper is not in the archive.' });
+    const low = Object.fromEntries(Object.entries(s.data || {}).map(([k, v]) => [k.toLowerCase(), v]));
+    const used = new Set(['first_name', 'last_name']);
+    for (const k of Object.keys(low)) if (/(_dnc|phone|phones|direct_number|_numbers)$/.test(k)) used.add(k);
+    const rows = keys => keys.filter(k => !used.has(k)).map(k => { used.add(k); return { label: label(k), values: /emails?$/.test(k) && !/sha/.test(k) ? split(low[k]) : lines(low[k]) }; }).filter(r => r.values.length);
+    const groups = GROUPS.map(([title, rx]) => ({ title, rows: rows(Object.keys(low).filter(k => rx.test(k))) }));
+    groups.push({ title: 'Other', rows: rows(Object.keys(low)) });
+    const p = new URLSearchParams(typeof req.query.back === 'string' ? req.query.back : '');
+    const page = parseInt(p.get('page'), 10) > 1 ? 'page=' + parseInt(p.get('page'), 10) : '';
+    const back = [queryString(store.parseFilters(Object.fromEntries(p))), page].filter(Boolean).join('&');
+    res.render('admin/archive-person', { title: [s.fn, s.ln].filter(Boolean).join(' ') || 'Shopper', esc, fmtDay, s, phones: phones(low), groups: groups.filter(g => g.rows.length), back });
+  } catch (err) {
+    console.error('Archive person error:', err.message);
+    res.status(500).render('error', { title: 'Error', message: 'Failed to load this shopper.' });
+  }
+});
+
 router.get('/export.csv', async (req, res) => {
   const cur = store.cursor(store.parseFilters(req.query), EXPORT_MAX);
   try {

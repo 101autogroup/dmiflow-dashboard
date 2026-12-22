@@ -82,4 +82,18 @@ const a = info.archive;
   </div>` : ''}
 
   <p class="text-xs text-surface-500 leading-relaxed">For analysis. Being in this list is not permission to call, text or email someone.</p>`}
+
+  ${days.length ? `
+  <details class="card p-4 sm:p-5" ${info.total ? '' : 'open'}>
+    <summary class="cursor-pointer font-semibold text-surface-100">Daily log <span class="text-sm font-normal text-surface-400">&middot; ${days.length} ${days.length === 1 ? 'day' : 'days'} recorded</span></summary>
+    <p class="text-sm text-surface-400 mt-2">Full contact details exist only for days marked Saved. Earlier days kept totals and scrambled history.</p>
+    <div class="table-container mt-4"><table class="table">
+      <thead><tr><th>Day</th><th>Downloaded</th><th>New to history</th><th>Pushed to GHL</th><th>Full details</th><th>By audience</th></tr></thead>
+      <tbody>${days.map(d => `
+        <tr><td class="whitespace-nowrap text-surface-100">${fmtDay(d.day)}${d.done ? '' : ' <span class="text-xs text-red-400">not finished</span>'}</td>
+          <td class="tabular-nums">${num(d.records)}</td><td class="tabular-nums">${d.newKeys == null ? dash : num(d.newKeys)}</td><td class="tabular-nums">${d.pushed == null ? dash : num(d.pushed)}</td>
+          <td><span class="badge ${d.archived ? 'badge-success' : 'badge-default'}">${d.archived ? 'Saved' : 'Not kept'}</span></td>
+          <td class="text-xs text-surface-400">${d.audiences.map(x => esc(x.name) + ' ' + num(x.total)).join(' &middot; ')}</td></tr>`).join('')}
+      </tbody></table></div>
+  </details>` : ''}
 </div>` }) %>

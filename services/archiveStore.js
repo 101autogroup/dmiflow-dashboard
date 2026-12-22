@@ -96,4 +96,21 @@ async function overview() {
   return { total, lastDay: last.l, today, fresh, matched, topics: topics.filter(Boolean).sort(), dealers: dealers.filter(Boolean).sort(), archive: (run && run.archive) || null };
 }
 
-module.exports = { save, ensureIndexes, parseFilters, buildFilter, search, cursor, overview };
+/** What each daily run recorded, newest first (kept since Dec 2026, before the archive existed). */
+async function dailyLog(limit = 60) {
+  const runs = await mongoose.connection.collection('radar_worker').find({ _id: { $regex: '^run:' } }).sort({ day: -1 }).limit(limit)
+    .project({ day: 1, phase: 1, download: 1, results: 1, 'archive.shoppers': 1 }).toArray();
+  return runs.map(r => {
+    const auds = Object.values(r.download || {});
+    const sum = Object.values(r.results || {}).map(x => x.summary || '').join(' ');
+    const pushed = sum.match(/([\d,]+) re-active clients? pushed/);
+    return {
+      day: r.day, done: r.phase === 'done', records: auds.reduce((n, a) => n + (a.total || 0), 0),
+      newKeys: auds.some(a => a.newKeys != null) ? auds.reduce((n, a) => n + (a.newKeys || 0), 0) : null,
+      pushed: pushed ? Number(pushed[1].replace(/,/g, '')) : null, archived: !!r.archive,
+      audiences: auds.map(a => ({ name: String(a.name || '').replace(/^NCS Radar - /, ''), total: a.total || 0 }))
+    };
+  });
+}
+
+module.exports = { dailyLog, save, ensureIndexes, parseFilters, buildFilter, search, cursor, overview };

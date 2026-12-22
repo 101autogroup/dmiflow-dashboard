@@ -1,0 +1,99 @@
+/**
+ * Searchable copy of the Radar archive in MongoDB (radar_shoppers), one compact
+ * record per person, for the admin archive page. The worker server keeps the full
+ * downloads (services/radarArchive.js); the dashboard cannot read that disk.
+ *
+ * Holds readable contact details: only ever expose behind requireAdmin.
+ */
+const mongoose = require('mongoose');
+
+const col = () => mongoose.connection.collection('radar_shoppers');
+const DAY_RX = /^\d{4}-\d{2}-\d{2}$/;
+const DAY = 86400000;
+const str = v => (typeof v === 'string' ? v.trim().slice(0, 120) : '');
+const escRx = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const dayPT = (d = new Date()) => d.toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' });
+
+let indexed = null;
+function ensureIndexes() {
+  if (!indexed) {
+    indexed = Promise.all([{ l: -1, _id: 1 }, { f: -1, _id: 1 }, { n: -1, _id: 1 }, { q: 1 }, { d: 1, l: -1 }, { z: 1 }].map(i => col().createIndex(i)))
+      .catch(e => { indexed = null; throw e; });
+  }
+  return indexed;
+}
+
+/** Lower-cased words a person can be found by (matched from the start of each). */
+function searchTerms(s) {
+  const fn = String(s.fn || '').toLowerCase(), ln = String(s.ln || '').toLowerCase();
+  return [...new Set([fn, ln, fn && ln ? fn + ' ' + ln : '', String(s.em || '').toLowerCase(), String(s.ph || '').replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '')].filter(Boolean))];
+}
+
+async function save(list) {
+  if (!list.length) return;
+  await col().bulkWrite(list.map(({ _id, ...s }) => ({ replaceOne: { filter: { _id }, replacement: { ...s, q: searchTerms(s) }, upsert: true } })), { ordered: false });
+}
+
+/** Clean filters from the query string (every value is a plain string from a known set). */
+function parseFilters(q = {}) {
+  const pick = (v, list) => (list.includes(v) ? v : '');
+  return {
+    search: str(q.search),
+    topic: str(q.topic),
+    dealer: str(q.dealer),
+    intent: pick(q.intent, ['high', 'medium']),
+    zip: str(q.zip).replace(/\D/g, '').slice(0, 5),
+    dateBy: pick(q.dateBy, ['first']) || 'last',
+    range: pick(q.range, ['1', '7', '30', '90', 'custom']),
+    from: DAY_RX.test(q.from) ? q.from : '',
+    to: DAY_RX.test(q.to) ? q.to : '',
+    sort: pick(q.sort, ['first', 'days']) || 'last'
+  };
+}
+
+function buildFilter(f) {
+  const w = {};
+  if (f.search) {
+    let s = f.search.toLowerCase().replace(/\s+/g, ' ');
+    const digits = s.replace(/\D/g, '');
+    if (digits.length >= 3 && /^[\d\s()+.-]+$/.test(s)) s = digits.replace(/^1(?=\d{10}$)/, '');
+    w.q = { $regex: '^' + escRx(s) };
+  }
+  if (f.topic) w.t = f.topic;
+  if (f.dealer === 'any') w['d.0'] = { $exists: true };
+  else if (f.dealer === 'none') w['d.0'] = { $exists: false };
+  else if (f.dealer) w.d = f.dealer;
+  if (f.intent) w.hi = f.intent === 'high';
+  if (f.zip) w.z = f.zip.length === 5 ? f.zip : { $regex: '^' + f.zip };
+  const field = f.dateBy === 'first' ? 'f' : 'l';
+  if (f.range === 'custom') {
+    if (f.from || f.to) w[field] = { ...(f.from && { $gte: f.from }), ...(f.to && { $lte: f.to }) };
+  } else if (f.range) w[field] = { $gte: dayPT(new Date(Date.now() - (Number(f.range) - 1) * DAY)) };
+  return w;
+}
+
+const SORTS = { last: { l: -1, _id: 1 }, first: { f: -1, _id: 1 }, days: { n: -1, _id: 1 } };
+
+async function search(f, page, size) {
+  const w = buildFilter(f);
+  const [total, rows] = await Promise.all([
+    Object.keys(w).length ? col().countDocuments(w) : col().estimatedDocumentCount(),
+    col().find(w).sort(SORTS[f.sort]).skip((page - 1) * size).limit(size).toArray()
+  ]);
+  return { total, rows };
+}
+
+const cursor = (f, limit) => col().find(buildFilter(f)).sort(SORTS[f.sort]).limit(limit).batchSize(1000);
+
+async function overview() {
+  const last = await col().find().sort({ l: -1, _id: 1 }).limit(1).project({ l: 1 }).next();
+  if (!last) return { total: 0 };
+  const [total, today, fresh, matched, topics, dealers, run] = await Promise.all([
+    col().estimatedDocumentCount(), col().countDocuments({ l: last.l }), col().countDocuments({ f: last.l }),
+    col().countDocuments({ 'd.0': { $exists: true } }), col().distinct('t'), col().distinct('d'),
+    mongoose.connection.collection('radar_worker').find({ archive: { $exists: true } }).sort({ day: -1 }).limit(1).next()
+  ]);
+  return { total, lastDay: last.l, today, fresh, matched, topics: topics.filter(Boolean).sort(), dealers: dealers.filter(Boolean).sort(), archive: (run && run.archive) || null };
+}
+
+module.exports = { save, ensureIndexes, parseFilters, buildFilter, search, cursor, overview };

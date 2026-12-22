@@ -1,0 +1,85 @@
+<%
+const opt = (v, label, cur) => `<option value="${esc(v)}" ${v === cur ? 'selected' : ''}>${esc(label)}</option>`;
+const link = p => '/admin/archive?' + esc(qs) + (qs ? '&amp;' : '') + 'page=' + p;
+const num = n => Number(n || 0).toLocaleString('en-US');
+const dash = '<span class="text-surface-600">&mdash;</span>';
+const a = info.archive;
+%>
+<%- include('../layouts/main', { body: `
+<div class="space-y-5 lg:space-y-6 pb-8">
+  <div class="flex flex-wrap items-end justify-between gap-4">
+    <div>
+      <p class="eyebrow">Admin only</p>
+      <h1 class="page-title mt-2">Radar Archive</h1>
+      <p class="text-surface-400 text-sm mt-1">Every shopper saved from the daily downloads${info.total ? ' &middot; last saved ' + fmtDay(info.lastDay) : ''}</p>
+    </div>
+    <div class="flex flex-wrap gap-2">
+      <a href="/owners/worker" class="btn btn-secondary">Daily status</a>
+      ${total ? `<a href="/admin/archive/export.csv${qs ? '?' + esc(qs) : ''}" class="btn btn-primary">Export ${total > exportMax ? 'first ' + num(exportMax) : num(total)} to CSV</a>` : ''}
+    </div>
+  </div>
+
+  ${!info.total ? `
+  <div class="card text-center py-14">
+    <h2 class="text-lg font-semibold text-surface-100">No shoppers saved yet</h2>
+    <p class="text-surface-400 text-sm mt-1">The archive fills after the next daily run, which starts at 3:00 AM Pacific.</p>
+  </div>` : `
+  <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 lg:gap-4">
+    ${[['Shoppers saved', info.total, a && a.since ? 'since ' + fmtDay(a.since) : 'unique people'], ['In latest download', info.today, fmtDay(info.lastDay)], ['New that day', info.fresh, 'first time seen'], ['Matched to a dealership', info.matched, 'all time']].map(s => `
+    <div class="stat-card"><p class="stat-label">${s[0]}</p><p class="stat-value mt-1">${num(s[1])}</p><p class="text-xs text-surface-500 mt-1">${s[2]}</p></div>`).join('')}
+  </div>
+
+  <div class="card p-4 sm:p-5">
+    <form action="/admin/archive" method="GET" class="grid grid-cols-2 md:grid-cols-4 gap-3 items-end">
+      <div class="col-span-2"><label class="label" for="f-search">Search</label>
+        <input id="f-search" type="search" name="search" value="${esc(filters.search)}" placeholder="First or last name, email, phone" class="input py-2.5"></div>
+      <div><label class="label" for="f-topic">Audience</label>
+        <select id="f-topic" name="topic" class="input py-2.5">${opt('', 'All audiences', filters.topic)}${info.topics.map(t => opt(t, t, filters.topic)).join('')}</select></div>
+      <div><label class="label" for="f-dealer">Dealership</label>
+        <select id="f-dealer" name="dealer" class="input py-2.5">${opt('', 'Everyone', filters.dealer)}${opt('any', 'Any match', filters.dealer)}${info.dealers.map(d => opt(d, d, filters.dealer)).join('')}${opt('none', 'Not matched', filters.dealer)}</select></div>
+      <div><label class="label" for="f-intent">Intent</label>
+        <select id="f-intent" name="intent" class="input py-2.5">${opt('', 'Any', filters.intent)}${opt('high', 'High', filters.intent)}${opt('medium', 'Medium only', filters.intent)}</select></div>
+      <div><label class="label" for="f-zip">ZIP</label>
+        <input id="f-zip" name="zip" inputmode="numeric" maxlength="5" value="${esc(filters.zip)}" placeholder="93036 or 930" class="input py-2.5"></div>
+      <div><label class="label" for="f-by">Date</label>
+        <select id="f-by" name="dateBy" class="input py-2.5">${opt('last', 'Last seen', filters.dateBy)}${opt('first', 'First seen', filters.dateBy)}</select></div>
+      <div><label class="label" for="f-range">When</label>
+        <select id="f-range" name="range" class="input py-2.5" onchange="document.getElementById('f-custom').classList.toggle('hidden', this.value !== 'custom')">${opt('', 'Any time', filters.range)}${opt('1', 'Today', filters.range)}${opt('7', 'Last 7 days', filters.range)}${opt('30', 'Last 30 days', filters.range)}${opt('90', 'Last 90 days', filters.range)}${opt('custom', 'Custom dates', filters.range)}</select></div>
+      <div id="f-custom" class="col-span-2 grid grid-cols-2 gap-3 ${filters.range === 'custom' ? '' : 'hidden'}">
+        <div><label class="label" for="f-from">From</label><input id="f-from" type="date" name="from" value="${esc(filters.from)}" class="input py-2"></div>
+        <div><label class="label" for="f-to">To</label><input id="f-to" type="date" name="to" value="${esc(filters.to)}" class="input py-2"></div>
+      </div>
+      <div><label class="label" for="f-sort">Sort</label>
+        <select id="f-sort" name="sort" class="input py-2.5">${opt('last', 'Last seen', filters.sort)}${opt('first', 'First seen', filters.sort)}${opt('days', 'Most days seen', filters.sort)}</select></div>
+      <div class="flex gap-2"><button type="submit" class="btn btn-primary text-sm py-2">Apply</button><a href="/admin/archive" class="btn btn-secondary text-sm py-2">Clear</a></div>
+    </form>
+    <p class="text-sm text-surface-400 mt-3">${num(total)} ${total === 1 ? 'shopper' : 'shoppers'}</p>
+  </div>
+
+  <div class="table-container">
+    <table class="table">
+      <thead><tr><th>Shopper</th><th>Contact</th><th>First seen</th><th>Last seen</th><th>Days</th><th>Audiences</th><th>Dealership matched</th></tr></thead>
+      <tbody>
+        ${!rows.length ? '<tr><td colspan="7" class="text-center py-14 text-surface-400">No shoppers match these filters</td></tr>' : rows.map(s => `
+        <tr>
+          <td><span class="font-medium text-surface-100">${esc([s.fn, s.ln].filter(Boolean).join(' ')) || 'No name'}</span><div class="text-xs text-surface-500">${esc([[s.ci, s.st].filter(Boolean).join(', '), s.z].filter(Boolean).join(' '))}</div></td>
+          <td class="text-sm">${s.ph ? `<span class="block text-surface-200 whitespace-nowrap tabular-nums select-all">${esc(fmtPhone(s.ph))}</span>` : ''}${s.em ? `<span class="block text-surface-400 truncate max-w-[220px] select-all">${esc(s.em)}</span>` : ''}${!s.ph && !s.em ? dash : ''}</td>
+          <td class="whitespace-nowrap text-surface-300">${fmtDay(s.f)}</td>
+          <td class="whitespace-nowrap text-surface-300">${fmtDay(s.l)}</td>
+          <td class="tabular-nums text-surface-300">${num(s.n)}</td>
+          <td><span class="badge ${s.hi ? 'badge-success' : 'badge-default'}">${s.hi ? 'High' : 'Medium'}</span><div class="text-xs text-surface-400 mt-1 max-w-[220px]">${esc((s.t || []).join(', '))}</div></td>
+          <td class="text-sm">${(s.d || []).length ? `<span class="text-surface-200">${esc(s.d.join(', '))}</span>${(s.c || []).map(c => `<div class="text-xs"><a class="text-brand-300 hover:text-brand-200" href="/owners/person/${esc(c.id)}?account=${esc(c.ac)}">${esc(c.n) || 'View customer'}</a> <span class="text-surface-500">&middot; ${esc(c.on)}</span></div>`).join('')}` : dash}</td>
+        </tr>`).join('')}
+      </tbody>
+    </table>
+  </div>
+
+  ${totalPages > 1 ? `
+  <div class="flex items-center justify-center gap-2">
+    ${page > 1 ? `<a href="${link(page - 1)}" class="btn btn-secondary text-sm">Previous</a>` : ''}
+    <span class="text-sm text-surface-400 font-mono">Page ${num(page)} / ${num(totalPages)}</span>
+    ${page < totalPages ? `<a href="${link(page + 1)}" class="btn btn-secondary text-sm">Next</a>` : ''}
+  </div>` : ''}
+
+  <p class="text-xs text-surface-500 leading-relaxed">For analysis. Being in this list is not permission to call, text or email someone.</p>`}
+</div>` }) %>

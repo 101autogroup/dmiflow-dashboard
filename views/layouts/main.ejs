@@ -136,6 +136,15 @@
             <span class="nav-text">Users</span>
           </a>
 
+          <a href="/admin/archive" class="nav-item group flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-all <%= currentPath.startsWith('/admin/archive') ? 'bg-brand-500/10 text-brand-400' : 'text-surface-400 hover:text-white hover:bg-surface-800/50' %>">
+            <div class="nav-icon-box w-8 h-8 rounded-lg <%= currentPath.startsWith('/admin/archive') ? 'bg-brand-500/20' : 'bg-surface-800 group-hover:bg-surface-700' %> flex items-center justify-center flex-shrink-0 transition-colors">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 8h14M5 8a2 2 0 110-4h14a2 2 0 110 4M5 8v10a2 2 0 002 2h10a2 2 0 002-2V8m-9 4h4"/>
+              </svg>
+            </div>
+            <span class="nav-text">Radar Archive</span>
+          </a>
+
           <a href="/admin/agent-change-requests" class="nav-item group flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-all <%= currentPath.startsWith('/admin/agent-change-requests') ? 'bg-brand-500/10 text-brand-400' : 'text-surface-400 hover:text-white hover:bg-surface-800/50' %>">
             <div class="nav-icon-box w-8 h-8 rounded-lg <%= currentPath.startsWith('/admin/agent-change-requests') ? 'bg-brand-500/20' : 'bg-surface-800 group-hover:bg-surface-700' %> flex items-center justify-center flex-shrink-0 transition-colors">
               <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">

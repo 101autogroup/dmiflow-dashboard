@@ -486,6 +486,7 @@ router.get('/worker-status', async (req, res) => {
           return acc ? { account: acc.name, ...(await require('../services/outcomes').funnel(acc._id)) } : null;
         } catch (_) { return null; }
       })(),
+      archive: (st && st.archive) || null,
       detail: {
         download: Object.values(dl).map(a => ({ name: a.name || '', page: a.page || 0, totalPages: a.totalPages || 0, total: a.total || 0, done: !!a.done })),
         clients: Object.values(res_).map(r => ({ name: r.name || '', done: !!r.done, error: r.error || '', summary: r.summary || '' }))
@@ -515,6 +516,7 @@ h1{font-size:20px;margin:0 0 4px}.muted{color:#8b8f98;font-size:13px}
 <div class="card"><b>Audiences</b><div id="list"></div></div>
 <div class="card"><b>Clients</b><div id="clients" class="muted">Waiting for download</div></div>
 <div class="card"><b>Outcomes (all time)</b> <span class="muted" id="oacc"></span><div class="grid" id="funnel" style="margin-top:10px"></div><div class="muted" id="ofoot" style="margin-top:8px"></div></div>
+<div class="card"><b>Permanent archive</b><div class="muted" id="arch" style="margin-top:8px">Starts with the next daily run</div></div>
 <div class="card err" id="err" style="display:none"></div>
 <script>
 const t=d=>d?new Date(d).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'}):'';
@@ -536,6 +538,7 @@ document.getElementById('sub').textContent=s.day+' - '+(s.phase==='not started'?
 const f=s.outcomes;if(f){document.getElementById('oacc').textContent=f.account||'';
 document.getElementById('funnel').innerHTML=[['Matched',f.matched],['High intent',f.highIntent],['Pushed to GHL',f.pushed],['Held back',f.heldBack],['Contacted',f.contacted],['Sold',f.sold]].map(x=>'<div><div class="muted">'+x[0]+'</div><div class="big">'+(x[1]||0)+'</div></div>').join('');
 document.getElementById('ofoot').textContent='Still watching '+(f.watching||0)+' - no sale '+(f.noSale||0)+' - repeat buyers never matched '+(f.repeatSalesUnmatched||0)+(f.avgDaysToSale!=null?' - avg '+f.avgDaysToSale+' days match to sale':'');}
+const r=s.archive;if(r)document.getElementById('arch').textContent=r.days+' day(s) saved since '+r.since+' - '+r.shoppers.toLocaleString()+' shoppers - '+r.matchedToday+' customers matched today, '+r.clientMatches+' all time - daily files '+r.rawMb+' MB, database '+r.dbMb+' MB - '+r.freeGb+' GB free on the server';
 const e=document.getElementById('err');e.style.display=s.error?'block':'none';e.textContent=s.error||'';
 }catch(x){document.getElementById('sub').textContent='Could not load status: '+x.message}}
 load();setInterval(load,10000);

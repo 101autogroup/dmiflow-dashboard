@@ -41,7 +41,7 @@ function savePage(day, aud, page, records) {
   const dir = rawDir(day, aud.id);
   if (page === 1) {
     fs.rmSync(dir, { recursive: true, force: true });
-    if (fs.existsSync(path.join(rawDir(day), 'compiled'))) fs.rmSync(path.join(rawDir(day), 'compiled'));
+    for (const m of ['compiled', 'published']) fs.rmSync(path.join(rawDir(day), m), { force: true });
   }
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   fs.writeFileSync(path.join(dir, 'audience.json'), JSON.stringify({ id: aud.id, name: aud.name, topic: aud.topic, tier: aud.tier }), { mode: 0o600 });
@@ -65,6 +65,7 @@ function openDb() {
     CREATE TABLE IF NOT EXISTS earlier_days (shopper INTEGER, day TEXT, PRIMARY KEY (shopper, day)) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS matches (day TEXT, dealership TEXT, account_id TEXT, customer_id TEXT, customer TEXT, audience INTEGER,
       shopper INTEGER, matched_on TEXT, PRIMARY KEY (day, account_id, customer_id, audience, shopper)) WITHOUT ROWID;
+    CREATE INDEX IF NOT EXISTS matches_shopper ON matches (shopper);
     CREATE TABLE IF NOT EXISTS client_matches (dealership TEXT, account_id TEXT, customer_id TEXT, customer TEXT, kind TEXT, sold_at TEXT,
       audience_id TEXT, topic TEXT, tier TEXT, matched_on TEXT, first_matched TEXT, last_matched TEXT, pushed_at TEXT,
       PRIMARY KEY (account_id, customer_id, audience_id)) WITHOUT ROWID;
@@ -187,6 +188,36 @@ async function saveClientMatches(db, accounts) {
   }
 }
 
+/** Copy everyone seen on `day` to MongoDB for the admin archive page. */
+async function publishDay(db, day) {
+  const store = require('./archiveStore');
+  await store.ensureIndexes();
+  const auds = new Map(db.prepare('SELECT * FROM audiences').all().map(a => [a.id, a]));
+  const days = db.prepare('SELECT count(*) c FROM (SELECT day FROM sightings WHERE shopper=? UNION SELECT day FROM earlier_days WHERE shopper=?)');
+  const seenIn = db.prepare('SELECT DISTINCT audience FROM sightings WHERE shopper=?');
+  const matched = db.prepare('SELECT DISTINCT dealership, account_id, customer_id, customer, matched_on FROM matches WHERE shopper=?');
+  let batch = [];
+  for (const s of db.prepare('SELECT * FROM shoppers WHERE id IN (SELECT shopper FROM sightings WHERE day=?)').iterate(day)) {
+    const list = seenIn.all(s.id).map(x => auds.get(x.audience)).filter(Boolean);
+    const place = {};
+    for (const [k, v] of Object.entries(JSON.parse(s.data))) {
+      const m = k.match(/^(personal_)?(city|state)$/i);
+      if (m && v && (m[1] || !place[m[2].toLowerCase()])) place[m[2].toLowerCase()] = String(v);
+    }
+    const customers = new Map();
+    for (const m of matched.all(s.id)) if (!customers.has(m.customer_id)) customers.set(m.customer_id, m);
+    batch.push({
+      _id: s.key, fn: s.first_name, ln: s.last_name, em: s.email, ph: s.phone, ad: s.address, ci: place.city || '', st: place.state || '', z: s.zip,
+      f: s.first_seen, l: s.last_seen, n: days.get(s.id, s.id).c,
+      t: [...new Set(list.map(a => a.topic || a.name))], hi: list.some(a => a.tier !== 'medium'),
+      d: [...new Set([...customers.values()].map(m => m.dealership))],
+      c: [...customers.values()].map(m => ({ id: m.customer_id, ac: m.account_id, n: m.customer, on: m.matched_on }))
+    });
+    if (batch.length === 1000) { await store.save(batch); batch = []; }
+  }
+  await store.save(batch);
+}
+
 function dirBytes(d) {
   let n = 0;
   for (const e of fs.readdirSync(d, { withFileTypes: true })) {
@@ -206,9 +237,13 @@ async function compile(day, accounts, since) {
     const none = new Map();
     for (const d of fs.readdirSync(path.join(DIR, 'raw')).sort()) {
       const mark = path.join(rawDir(d), 'compiled');
-      if (d > day || fs.existsSync(mark)) continue;
-      await compileDay(db, d, d === day ? await matchedCustomers(accounts, new Date(since)) : none);
-      fs.writeFileSync(mark, new Date().toISOString());
+      if (d > day) continue;
+      if (!fs.existsSync(mark)) {
+        await compileDay(db, d, d === day ? await matchedCustomers(accounts, new Date(since)) : none);
+        fs.writeFileSync(mark, new Date().toISOString());
+      }
+      const pub = path.join(rawDir(d), 'published');
+      if (!fs.existsSync(pub)) { await publishDay(db, d); fs.writeFileSync(pub, new Date().toISOString()); }
     }
     await saveClientMatches(db, accounts);
     const one = sql => Object.values(db.prepare(sql).get())[0];

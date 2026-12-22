@@ -126,6 +126,7 @@ app.use('/dashboard', dashboardRoutes);
 app.use('/calls', callsRoutes);
 app.use('/agents', agentsRoutes);
 app.use('/agent-change-requests', agentChangeRequestsRoutes);
+app.use('/admin/archive', require('./routes/archive'));
 app.use('/admin', adminRoutes);
 app.use('/visitors', visitorsRoutes);
 app.use('/owners', ownersRoutes);

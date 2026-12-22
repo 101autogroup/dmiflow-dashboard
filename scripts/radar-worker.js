@@ -2,8 +2,9 @@
 /**
  * Buyer Radar daily worker (runs on a server, not Vercel - no time limit).
  *
- *   1. DOWNLOAD  every client audience from AudienceLab into the 90-day
- *                shopper history (demo_radar_keys). Resumable, retried.
+ *   1. DOWNLOAD  every client audience from AudienceLab into the
+ *                shopper history (demo_radar_keys, kept permanently) and the
+ *                raw archive (services/radarArchive.js). Resumable, retried.
  *   2. CHECK     today's download is complete and not suspiciously small,
  *                and AudienceLab actually refreshed it (not the same data as
  *                the last run). Unchanged data: wait and download again next
@@ -27,6 +28,7 @@ const User = require('../models/User');
 const al = require('../services/audiencelabApi');
 const owners = require('../services/owners');
 const demoCache = require('../services/demoCache');
+const archive = require('../services/radarArchive');
 
 const FORCE = process.argv.includes('--force');
 const MIN_RATIO = Number(process.env.RADAR_MIN_RATIO) || 0.2; // today vs recent average: below this = broken download
@@ -116,6 +118,7 @@ async function main() {
 
     // ---------------------------------------------------------------- 1. download
     const prog = st.download || {};
+    let archiveError = st.archiveError || '';
     for (const aud of auds) {
       const p = prog[aud.id] || { page: 0, total: 0, totalPages: 0, done: false, newKeys: 0 };
       if (p.done) continue;
@@ -127,6 +130,9 @@ async function main() {
         p.totalPages = r.totalPages || 0;
         const last = !r.records || !r.records.length || !r.totalPages || page >= r.totalPages;
         const saved = await steady('save page ' + page, () => demoCache.storeRecords(r.records, aud, { total: p.total, done: last }));
+        // An archive problem never stops the client update; it is reported at the end
+        try { archive.savePage(day, aud, page, r.records); }
+        catch (e) { archiveError = 'page not archived: ' + e.message; log('  ARCHIVE', aud.name, 'page', page, e.message); }
         p.newKeys = (p.newKeys || 0) + ((saved && saved.newKeys) || 0);
         p.page = page;
         p.done = last;
@@ -179,7 +185,7 @@ async function main() {
       return;
     }
     if (stale) log('STALE -', stale, '- last try today, syncing anyway and reporting not ok');
-    await setStatus(runId, { phase: 'update', downloadedAt: new Date(), totals, stale, error: '' });
+    await setStatus(runId, { archiveError, phase: 'update', downloadedAt: new Date(), totals, stale, error: '' });
     log('Download OK. Updating clients');
 
     // ---------------------------------------------------------------- 3. update clients
@@ -210,10 +216,18 @@ async function main() {
       await setStatus(runId, { outcomes: outStats });
     }
 
+    // ---------------------------------------------------------------- 5. permanent archive
+    try {
+      const a = await archive.compile(day, accounts, startedAt);
+      await setStatus(runId, { archive: a });
+      log('Archive:', JSON.stringify(a));
+    } catch (e) { archiveError = 'compile failed: ' + e.message.slice(0, 200); log('ARCHIVE', e.stack || e.message); }
+
     const errors = Object.values(results).filter(x => x.error);
     const runSt = (await getStatus(runId)) || {};
     const errList = errors.map(e => `${e.name}: ${e.error}`);
     if (runSt.stale) errList.push(runSt.stale + ' - no new Radar data today');
+    if (archiveError) errList.push('Archive: ' + archiveError);
     await setStatus(runId, { phase: 'done', finishedAt: new Date(), errors: errList });
     log('Finished');
   } catch (e) {

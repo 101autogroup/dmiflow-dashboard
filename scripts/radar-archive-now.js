@@ -6,9 +6,14 @@
  *
  *   cd /opt/radar-worker && git pull && node scripts/radar-archive-now.js
  *
+ * --rebuild: no download; compiles today's saved files again (after a matching fix).
+ *            Only for the first archive day: matches of earlier days cannot be redone.
+ *
  * Safe to run again the same day. Refuses while the daily run is not finished.
  */
 require('dotenv').config();
+const fs = require('fs');
+const path = require('path');
 const mongoose = require('mongoose');
 const connectDB = require('../config/db');
 const User = require('../models/User');
@@ -25,7 +30,12 @@ const archive = require('../services/radarArchive');
 
   const accounts = await User.find({ 'owners.enabled': true, 'demo.isDemo': { $ne: true } });
   const auds = [...new Map(accounts.flatMap(u => owners.audienceList(u)).map(a => [a.id, a])).values()];
-  for (const aud of auds) {
+  const rebuild = process.argv.includes('--rebuild');
+  if (rebuild) {
+    const days = fs.readdirSync(path.join(archive.DIR, 'raw'));
+    if (days.length !== 1 || days[0] !== day) throw new Error('--rebuild only works while today is the only archived day');
+    archive.reset();
+  } else for (const aud of auds) {
     for (let page = 1; ; page++) {
       const r = await al.audiencePage(aud.id, page);
       if (page === 1 && !r.records.length) throw new Error(`${aud.name}: AudienceLab returned no records - try again later`);

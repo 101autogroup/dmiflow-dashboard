@@ -257,4 +257,10 @@ async function compile(day, accounts, since) {
   } finally { db.close(); }
 }
 
-module.exports = { savePage, compile, DIR };
+/** Forget what was compiled and start radar.db over; the next compile() rebuilds it from the raw files. */
+function reset() {
+  for (const f of ['radar.db', 'radar.db-wal', 'radar.db-shm']) fs.rmSync(path.join(DIR, f), { force: true });
+  for (const d of fs.readdirSync(path.join(DIR, 'raw'))) for (const m of ['compiled', 'published']) fs.rmSync(path.join(rawDir(d), m), { force: true });
+}
+
+module.exports = { savePage, compile, reset, DIR };

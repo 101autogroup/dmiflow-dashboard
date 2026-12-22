@@ -129,6 +129,8 @@ function partsFromRecord(rec) {
     if (/(^|_)zip(code)?$|postal_?code/.test(leaf)) { const z = splitList(v)[0]; if (z && !zipsBy[pre]) zipsBy[pre] = z; }
     if (/sha256|hem/.test(leaf)) { parts.hashes.push(...splitList(v)); continue; }
     if (/email/.test(leaf) && !/domain|valid|status|score|date|hash/.test(leaf)) { parts.emails.push(...splitList(v)); continue; }
+    // an employer's main line is shared by everyone who works there: never an identity
+    if (/^(company|business|employer|work|office|corporate)_.*(phone|number|landline)/.test(leaf)) continue;
     if (/(phone|mobile|direct_number|cell|wireless|landline)/.test(leaf) && !/dnc|type|valid|status|score|carrier|date/.test(leaf)) { parts.phones.push(...splitList(v)); continue; }
     if (/(^|_)zip(code)?$|postal_?code/.test(leaf)) { parts.zips.push(...splitList(v)); continue; }
     if (/^(first_?name|firstname)$/.test(leaf) && !parts.firstName) parts.firstName = String(v || '');

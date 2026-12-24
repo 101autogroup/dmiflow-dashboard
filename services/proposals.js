@@ -27,6 +27,12 @@ const offerUrl = p => `${base()}/offer/${p.token}`;
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = c => '$' + (c / 100).toLocaleString('en-US', { minimumFractionDigits: c % 100 ? 2 : 0, maximumFractionDigits: 2 });
 const day = d => new Date(d).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'America/Los_Angeles' });
+/** Agreement page with the dealer's details after the #, so they reach only that page's form and are never sent to a server. */
+function termsUrl(p) {
+  const w = p.contactName.split(' ');
+  const d = { f: w[0], l: w.slice(1).join(' '), e: p.email, p: p.phone, b: p.dealership };
+  return `${TERMS_URL}#d=${Buffer.from(JSON.stringify(d)).toString('base64url')}`;
+}
 const names = p => p.products.map(k => PRODUCTS[k].name);
 const isOpen = p => ['sent', 'opened', 'check'].includes(p.status);
 const expired = p => isOpen(p) && p.status !== 'check' && p.expiresAt < new Date();
@@ -53,6 +59,7 @@ function parse(body) {
   if (!data.repName) return { error: 'Enter your name so we know who made the sale.' };
   if (!data.dealership || !data.contactName) return { error: 'Enter the dealership and the contact name.' };
   if (!/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(data.email)) return { error: 'Enter a valid email for the dealer.' };
+  if (data.phone.replace(/\D/g, '').length < 10) return { error: 'Enter the dealer\'s phone number with area code. We text them the setup link.' };
   if (!data.products.length) return { error: 'Check at least one product.' };
   if (data.setupCents === null || data.monthlyCents === null) return { error: 'Enter both prices as dollar amounts, like 1595 or 1,295.00. Use 0 for no charge.' };
   if (!data.setupCents && !data.monthlyCents) return { error: 'At least one price has to be more than $0.' };
@@ -109,13 +116,13 @@ async function sendOffer(p, again) {
 async function notifyAccepted(p, how) {
   const first = new Date((p.paidAt || new Date()).getTime() + TRIAL_DAYS * 86400000);
   const lines = [summary(p), '', how === 'received'
-    ? `Check received. Onboarding has started. Monthly billing is not in Stripe, so invoice ${money(p.monthlyCents)}/mo by hand from day 31.`
+    ? `Check received. Onboarding starts as soon as the agreement is signed. Monthly billing is not in Stripe, so invoice ${money(p.monthlyCents)}/mo by hand from day 31.`
     : how === 'card'
     ? `Paid by card in Stripe. First monthly charge: ${p.monthlyCents ? day(first) : 'none'}.`
     : `PAY BY CHECK: collect ${money(p.setupCents)} for setup. Monthly billing is not in Stripe, so invoice ${money(p.monthlyCents)}/mo by hand from day 31.`];
   if (how === 'card' && p.monthlyCents && p.products.includes('radar')) lines.push('If this store qualifies for the 50-buyer guarantee and Radar has not found 50 buyers by then, pause the subscription in Stripe before that date.');
-  if (how !== 'received') lines.push('', 'They were sent to the agreement page to sign.');
-  if (how === 'check') lines.push(`When the check arrives, press "Check received" at ${base()}/proposal to start their onboarding.`);
+  if (how !== 'received') lines.push('', 'They were sent to the agreement page to sign. Onboarding starts by itself once they have signed and paid.');
+  if (how === 'check') lines.push(`When the check arrives, press "Check received" at ${base()}/proposal. Onboarding starts once it is received and the agreement is signed.`);
   try {
     await post(ACCEPTED_WEBHOOK, {
       how: how === 'check' ? 'check' : 'paid', dealership: p.dealership, name: p.contactName, email: p.email, phone: p.phone, rep: p.repName,
@@ -126,6 +133,18 @@ async function notifyAccepted(p, how) {
   } catch (e) {
     console.error('Offer accepted webhook failed:', p.dealership, e.message);
   }
+}
+
+/**
+ * Billing starts 30 days after setup. A fixed first billing date keeps Stripe from calling it a "free trial",
+ * but Stripe only allows a date within one month, so around February it falls back to a 30-day trial.
+ */
+function firstBilling(metadata, now = Date.now()) {
+  const month = new Date(now); month.setUTCMonth(month.getUTCMonth() + 1);
+  if (month.getUTCDate() !== new Date(now).getUTCDate()) month.setUTCDate(0); // Jan 31 -> end of February
+  const start = now + TRIAL_DAYS * 86400000;
+  if (start > month.getTime()) return { trial_period_days: TRIAL_DAYS, metadata };
+  return { billing_cycle_anchor: Math.floor(start / 1000) - 60, proration_behavior: 'none', metadata };
 }
 
 function sessionParams(p) {
@@ -150,7 +169,7 @@ function sessionParams(p) {
     cancel_url: offerUrl(p),
     metadata,
     ...(p.monthlyCents
-      ? { subscription_data: { trial_period_days: TRIAL_DAYS, metadata } }
+      ? { subscription_data: firstBilling(metadata) }
       : { payment_intent_data: { metadata } })
   };
 }
@@ -198,6 +217,6 @@ async function checkoutUrl(p) {
 }
 
 module.exports = {
-  PRODUCTS, TERMS_URL, EXPIRES_DAYS, TRIAL_DAYS, parse, cents, create, sendOffer, notifyAccepted, sessionParams, refreshPaid, checkoutUrl, cancel,
+  PRODUCTS, TERMS_URL, termsUrl, firstBilling, EXPIRES_DAYS, TRIAL_DAYS, parse, cents, create, sendOffer, notifyAccepted, sessionParams, refreshPaid, checkoutUrl, cancel,
   offerUrl, money, day, names, isOpen, expired, cardEnabled: stripe.enabled, emailReady: () => !!EMAIL_WEBHOOK
 };

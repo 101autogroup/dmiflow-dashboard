@@ -22,7 +22,7 @@
 
     <% if (p.status === 'paid') { %>
     <p class="mt-6 text-emerald-400 font-semibold">Payment received. Thank you.</p>
-    <a href="<%= svc.TERMS_URL %>" class="btn btn-primary w-full mt-4 !py-4 !text-base">Continue to the agreement</a>
+    <a href="<%= svc.termsUrl(p) %>" class="btn btn-primary w-full mt-4 !py-4 !text-base">Continue to the agreement</a>
     <% } else { %>
     <h2 class="text-lg font-bold text-white mt-8">How would you like to pay?</h2>
     <% if (svc.cardEnabled()) { %>
@@ -31,7 +31,7 @@
     <% } %>
     <% if (p.status === 'check') { %>
     <p class="mt-5 text-surface-300">You chose to pay by check. We'll contact you to arrange it.</p>
-    <a href="<%= svc.TERMS_URL %>" class="btn btn-secondary w-full mt-3 !py-4 !text-base">Continue to the agreement</a>
+    <a href="<%= svc.termsUrl(p) %>" class="btn btn-secondary w-full mt-3 !py-4 !text-base">Continue to the agreement</a>
     <% } else { %>
     <form method="POST" action="/offer/<%= p.token %>/check" class="mt-4"><button class="btn btn-secondary w-full !py-4 !text-base"><%= svc.cardEnabled() ? "Pay by check instead" : "Pay by check" %></button></form>
     <p class="text-sm text-surface-400 mt-2">Go straight to the agreement. We'll contact you to arrange the check.</p>

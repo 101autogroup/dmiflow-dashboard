@@ -36,7 +36,7 @@ router.get('/:token', async (req, res, next) => {
 
 router.post('/:token/card', async (req, res, next) => {
   const p = req.offer;
-  if (p.status === 'paid') return res.redirect(303, svc.TERMS_URL);
+  if (p.status === 'paid') return res.redirect(303, svc.termsUrl(p));
   if (!svc.cardEnabled()) return res.redirect(303, `/offer/${p.token}`);
   try {
     return res.redirect(303, await svc.checkoutUrl(p));
@@ -52,7 +52,7 @@ router.post('/:token/check', async (req, res, next) => {
     const won = await Proposal.findOneAndUpdate(
       { _id: p._id, status: { $in: ['sent', 'opened'] } }, { $set: { status: 'check', checkChosenAt: new Date() } }, { new: true });
     if (won) await svc.notifyAccepted(won, 'check');
-    return res.redirect(303, svc.TERMS_URL);
+    return res.redirect(303, svc.termsUrl(p));
   } catch (err) { return next(err); }
 });
 
@@ -60,7 +60,7 @@ router.post('/:token/check', async (req, res, next) => {
 router.get('/:token/paid', async (req, res) => {
   let p = req.offer, session = null;
   try { ({ p, session } = await svc.refreshPaid(p)); } catch (err) { console.error('Offer payment check:', err.message); }
-  if (p.status === 'paid' || (session && session.status === 'complete')) return res.redirect(303, svc.TERMS_URL);
+  if (p.status === 'paid' || (session && session.status === 'complete')) return res.redirect(303, svc.termsUrl(p));
   return show(res, p, 'We could not confirm the payment yet. If you already paid, refresh this page in a minute. You will not be charged twice.');
 });
 

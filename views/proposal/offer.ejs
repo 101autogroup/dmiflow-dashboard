@@ -17,7 +17,7 @@
         <div class="flex justify-between gap-4"><dt class="text-surface-300">One-time setup, due today</dt><dd class="font-bold text-white"><%= svc.money(p.setupCents) %></dd></div>
         <div class="flex justify-between gap-4"><dt class="text-surface-300">Monthly, starting day 31</dt><dd class="font-bold text-white"><%= svc.money(p.monthlyCents) %></dd></div>
       </dl>
-      <p class="text-sm text-surface-400 mt-5">Month-to-month. Cancel before day 31 and you never pay a monthly fee. The setup fee is non-refundable.<% if (p.products.includes('radar')) { %> The 50-buyer guarantee for qualifying stores is in the agreement, Section A4.<% } %></p>
+      <p class="text-sm text-surface-400 mt-5">Month-to-month. Cancel before day 31 and you never pay a monthly fee. The setup fee is non-refundable.</p>
     </div>
 
     <% if (p.status === 'paid') { %>

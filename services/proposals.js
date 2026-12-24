@@ -119,7 +119,7 @@ async function notifyAccepted(p, how) {
   try {
     await post(ACCEPTED_WEBHOOK, {
       how: how === 'check' ? 'check' : 'paid', dealership: p.dealership, name: p.contactName, email: p.email, phone: p.phone, rep: p.repName,
-      products: names(p).join(', '), setup: money(p.setupCents), monthly: money(p.monthlyCents),
+      products: names(p).join(', '), buy_tag: p.products.includes('emily') ? 'bought-emily' : '', setup: money(p.setupCents), monthly: money(p.monthlyCents),
       alert_subject: `${{ card: 'PAID', check: 'PAY BY CHECK', received: 'CHECK RECEIVED' }[how]}: ${p.dealership} - ${money(p.setupCents)} setup, ${money(p.monthlyCents)}/mo (${p.repName})`,
       alert_text: lines.join('\n')
     });

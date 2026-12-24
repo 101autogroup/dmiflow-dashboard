@@ -135,18 +135,6 @@ async function notifyAccepted(p, how) {
   }
 }
 
-/**
- * Billing starts 30 days after setup. A fixed first billing date keeps Stripe from calling it a "free trial",
- * but Stripe only allows a date within one month, so around February it falls back to a 30-day trial.
- */
-function firstBilling(metadata, now = Date.now()) {
-  const month = new Date(now); month.setUTCMonth(month.getUTCMonth() + 1);
-  if (month.getUTCDate() !== new Date(now).getUTCDate()) month.setUTCDate(0); // Jan 31 -> end of February
-  const start = now + TRIAL_DAYS * 86400000;
-  if (start > month.getTime()) return { trial_period_days: TRIAL_DAYS, metadata };
-  return { billing_cycle_anchor: Math.floor(start / 1000) - 60, proration_behavior: 'none', metadata };
-}
-
 function sessionParams(p) {
   const list = names(p).join(' + ');
   const item = (name, amount, recurring) => ({ quantity: 1, price_data: { currency: 'usd', unit_amount: amount, product_data: { name }, ...(recurring ? { recurring: { interval: 'month' } } : {}) } });
@@ -169,7 +157,7 @@ function sessionParams(p) {
     cancel_url: offerUrl(p),
     metadata,
     ...(p.monthlyCents
-      ? { subscription_data: firstBilling(metadata) }
+      ? { subscription_data: { trial_period_days: TRIAL_DAYS, metadata } } // Stripe rejects billing_cycle_anchor + proration 'none' when a one-time fee is on the same order
       : { payment_intent_data: { metadata } })
   };
 }
@@ -217,6 +205,6 @@ async function checkoutUrl(p) {
 }
 
 module.exports = {
-  PRODUCTS, TERMS_URL, termsUrl, firstBilling, EXPIRES_DAYS, TRIAL_DAYS, parse, cents, create, sendOffer, notifyAccepted, sessionParams, refreshPaid, checkoutUrl, cancel,
+  PRODUCTS, TERMS_URL, termsUrl, EXPIRES_DAYS, TRIAL_DAYS, parse, cents, create, sendOffer, notifyAccepted, sessionParams, refreshPaid, checkoutUrl, cancel,
   offerUrl, money, day, names, isOpen, expired, cardEnabled: stripe.enabled, emailReady: () => !!EMAIL_WEBHOOK
 };

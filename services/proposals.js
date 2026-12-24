@@ -138,6 +138,10 @@ function sessionParams(p) {
   return {
     mode: p.monthlyCents ? 'subscription' : 'payment',
     line_items: items,
+    payment_method_types: ['card'], // includes Apple Pay and Google Pay; no Klarna or Cash App on business offers
+    // The Stripe account belongs to the repair shop (Joel DM Inc), so these sessions carry their own branding
+    branding_settings: { display_name: 'Emilytix', icon: { type: 'url', url: `${base()}/icon-512.png` }, button_color: '#F07413', background_color: '#FFFFFF' },
+    ...(p.monthlyCents ? { custom_text: { submit: { message: `${money(p.setupCents)} today. ${money(p.monthlyCents)} a month starts ${day(Date.now() + TRIAL_DAYS * 86400000)}. Cancel before then and you never pay a monthly fee.` } } } : {}),
     customer_email: p.email,
     client_reference_id: String(p._id),
     billing_address_collection: 'required',

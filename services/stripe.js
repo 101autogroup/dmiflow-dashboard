@@ -18,7 +18,7 @@ function encode(obj, prefix, out = new URLSearchParams()) {
 }
 
 async function call(method, path, params, idempotencyKey) {
-  const headers = { Authorization: `Bearer ${process.env.STRIPE_SECRET_KEY}` };
+  const headers = { Authorization: `Bearer ${process.env.STRIPE_SECRET_KEY}`, 'Stripe-Version': '2026-02-25.clover' }; // pinned: branding_settings needs 2025-09-30 or later
   const opts = { method, headers, signal: AbortSignal.timeout(15000) };
   if (params) {
     headers['Content-Type'] = 'application/x-www-form-urlencoded';

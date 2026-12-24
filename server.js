@@ -113,6 +113,14 @@ app.use((req, res, next) => {
   next();
 });
 
+// Sales reps share one login and only ever see the proposal page
+const REP_PATHS = /^\/(proposal(\/|$)|offer\/|logout$)/;
+app.use((req, res, next) => {
+  const u = req.session.user;
+  if (!u || u.role !== 'rep' || REP_PATHS.test(req.path)) return next();
+  return res.redirect('/proposal');
+});
+
 // Make user available to all views
 app.use((req, res, next) => {
   res.locals.user = req.session.user || null;
@@ -131,6 +139,8 @@ app.use('/admin', adminRoutes);
 app.use('/visitors', visitorsRoutes);
 app.use('/owners', ownersRoutes);
 app.use('/demo', demoRoutes);
+app.use('/proposal', require('./routes/proposal'));
+app.use('/offer', require('./routes/offer'));
 
 // Home redirect
 app.get('/', (req, res) => {

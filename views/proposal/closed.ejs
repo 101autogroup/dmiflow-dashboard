@@ -1,0 +1,8 @@
+<%- include('head', { t: 'Offer not available' }) %>
+<body class="min-h-screen bg-surface-950 text-surface-100">
+  <main class="max-w-xl mx-auto px-4 py-16">
+    <h1 class="text-2xl font-bold text-white"><%= reason === 'closed' ? 'This offer is no longer available' : "We can't find this offer" %></h1>
+    <p class="text-surface-300 mt-3"><%= reason === 'closed' ? 'It expired or was withdrawn.' : 'Check that you opened the full link from your email.' %> Email <a class="text-brand-300 underline" href="mailto:sales@emilytix.com">sales@emilytix.com</a> or your sales rep and we'll send you a new one.</p>
+  </main>
+</body>
+</html>

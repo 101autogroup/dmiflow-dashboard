@@ -330,6 +330,9 @@ router.post('/users/:userId/toggle-role', requireAdmin, async (req, res) => {
       return res.redirect('/admin/users');
     }
     
+    // The shared sales-team login can never become an admin
+    if (targetUser.role === 'rep') return res.redirect('/admin/users');
+
     targetUser.role = targetUser.role === 'admin' ? 'user' : 'admin';
     await targetUser.save();
     

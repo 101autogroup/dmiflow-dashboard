@@ -1,0 +1,119 @@
+<%- include('head', { t: 'Send an offer' }) %>
+<%
+  const picked = [].concat(values.products || []);
+  const label = p => svc.expired(p) ? ['Expired', 'badge-default'] : ({
+    sent: ['Sent', 'badge-info'], opened: ['Opened', 'badge-info'], check: ['Check pending', 'badge-warning'],
+    paid: [p.paidBy === 'check' ? 'Paid by check' : 'Paid by card', 'badge-success'], canceled: ['Canceled', 'badge-default'] })[p.status];
+%>
+<body class="min-h-screen bg-surface-950 text-surface-100">
+  <header class="border-b border-white/[.07]">
+    <div class="max-w-5xl mx-auto px-4 h-16 flex items-center justify-between gap-4">
+      <span class="inline-flex items-center gap-3"><img src="/brand/emilytix-mark.svg" alt="" class="w-9 h-9 rounded-full"><span class="font-display text-xl font-bold text-white">emily<span class="text-brand-500">tix</span></span></span>
+      <span class="flex items-center gap-4 text-sm">
+        <% if (isAdmin) { %><a href="/dashboard" class="text-surface-400 hover:text-white">Dashboard</a><% } %>
+        <a href="/logout" class="text-surface-400 hover:text-white">Log out</a>
+      </span>
+    </div>
+  </header>
+
+  <main class="max-w-5xl mx-auto px-4 py-8 space-y-8">
+    <div>
+      <h1 class="text-2xl font-bold text-white">Send an offer</h1>
+      <p class="text-surface-400 mt-1">The dealer gets an email with a private link to pay and sign up.</p>
+    </div>
+
+    <% if (flash) { %>
+    <div class="p-4 rounded-lg border text-sm <%= flash.ok ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-400' : 'bg-amber-500/10 border-amber-500/20 text-amber-400' %>" role="status">
+      <%= flash.text %>
+      <% if (flash.url) { %><button type="button" class="underline ml-1" data-copy="<%= flash.url %>">Copy offer link</button><% } %>
+    </div>
+    <% } %>
+    <% if (error) { %><div class="p-4 bg-red-500/10 border border-red-500/20 rounded-lg text-sm text-red-400" role="alert"><%= error %></div><% } %>
+    <% if (isAdmin && !svc.cardEnabled()) { %>
+    <div class="p-4 bg-amber-500/10 border border-amber-500/20 rounded-lg text-sm text-amber-400">Card payment is off until STRIPE_SECRET_KEY is added in Vercel. Dealers can only choose to pay by check for now.</div>
+    <% } %>
+
+    <form action="/proposal" method="POST" class="card space-y-5" id="offer">
+      <div>
+        <label for="repName" class="label">Sales rep name</label>
+        <input id="repName" name="repName" class="input" required maxlength="80" value="<%= values.repName || '' %>">
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-5">
+        <div><label for="dealership" class="label">Dealership</label><input id="dealership" name="dealership" class="input" required maxlength="120" value="<%= values.dealership || '' %>"></div>
+        <div><label for="contactName" class="label">Contact name</label><input id="contactName" name="contactName" class="input" required maxlength="100" value="<%= values.contactName || '' %>"></div>
+        <div><label for="email" class="label">Dealer's email</label><input id="email" name="email" type="email" class="input" required maxlength="200" value="<%= values.email || '' %>"></div>
+        <div><label for="phone" class="label">Dealer's phone (optional)</label><input id="phone" name="phone" type="tel" class="input" maxlength="40" value="<%= values.phone || '' %>"></div>
+      </div>
+      <fieldset>
+        <legend class="label">Products</legend>
+        <div class="space-y-2">
+          <% Object.keys(svc.PRODUCTS).forEach(k => { %>
+          <label class="flex items-start gap-3 p-3 rounded-xl border border-white/10 hover:bg-white/5 cursor-pointer">
+            <input type="checkbox" name="products" value="<%= k %>" class="mt-1 w-4 h-4 accent-brand-500" <%= picked.includes(k) ? 'checked' : '' %>>
+            <span><span class="block font-semibold text-white"><%= svc.PRODUCTS[k].name %></span><span class="block text-sm text-surface-400"><%= svc.PRODUCTS[k].line %></span></span>
+          </label>
+          <% }) %>
+        </div>
+      </fieldset>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-5">
+        <div><label for="setup" class="label">One-time setup price ($)</label><input id="setup" name="setup" class="input" inputmode="decimal" required placeholder="Example: 1,595" value="<%= values.setup || '' %>"></div>
+        <div><label for="monthly" class="label">Monthly price ($), starts on day 31</label><input id="monthly" name="monthly" class="input" inputmode="decimal" required placeholder="Example: 1,295" value="<%= values.monthly || '' %>"></div>
+      </div>
+      <button class="btn btn-primary w-full sm:w-auto" id="send">Send offer</button>
+    </form>
+
+    <section>
+      <h2 class="text-lg font-bold text-white mb-3">Offers</h2>
+      <% if (!list.length) { %><p class="text-surface-400 text-sm">No offers yet. The first one you send will show up here.</p><% } else { %>
+      <div class="space-y-3">
+        <% list.forEach(p => { const b = label(p); %>
+        <div class="card !p-4 flex flex-wrap items-center justify-between gap-4">
+          <div class="min-w-0">
+            <p class="font-semibold text-white"><%= p.dealership %> <span class="badge <%= b[1] %> ml-2"><%= b[0] %></span></p>
+            <p class="text-sm text-surface-400 mt-1 break-words"><%= p.contactName %>, <%= p.email %></p>
+            <p class="text-sm text-surface-300 mt-1"><%= svc.names(p).join(', ') %></p>
+            <p class="text-sm text-surface-300 mt-1 tabular-nums"><%= svc.money(p.setupCents) %> setup, <%= svc.money(p.monthlyCents) %>/mo</p>
+            <p class="text-xs text-surface-400 mt-1">Sold by <span class="text-surface-200"><%= p.repName %></span>, <%= svc.day(p.createdAt) %><%= p.emailedAt ? '' : '. Email not sent' %></p>
+          </div>
+          <% if (svc.isOpen(p)) { %>
+          <div class="flex flex-wrap gap-2">
+            <button type="button" class="btn btn-secondary" data-copy="<%= svc.offerUrl(p) %>">Copy link</button>
+            <% if (p.status !== 'check') { %><form method="POST" action="/proposal/<%= p._id %>/resend"><button class="btn btn-secondary">Resend</button></form><% } %>
+            <% if (p.status === 'check' && isAdmin) { %><form method="POST" action="/proposal/<%= p._id %>/check-received"><button class="btn btn-secondary">Check received</button></form><% } %>
+            <form method="POST" action="/proposal/<%= p._id %>/cancel" data-confirm="Cancel this offer? The dealer's link will stop working."><button class="btn btn-ghost">Cancel</button></form>
+          </div>
+          <% } %>
+        </div>
+        <% }) %>
+      </div>
+      <% } %>
+    </section>
+
+    <% if (isAdmin) { %>
+    <section class="card space-y-3">
+      <h2 class="text-lg font-bold text-white">Sales team login</h2>
+      <p class="text-sm text-surface-400">Everyone on the team signs in with <span class="text-white"><%= repLogin %></span>. It only opens this page.
+        <%= repUser ? (repUser.lastLogin ? 'The password is set.' : 'The password has not been chosen yet.') : 'It has not been created yet.' %></p>
+      <% if (repLink) { %>
+      <p class="text-sm text-surface-300">Open this link once to choose the password, then share the email and password with your team. It works for 7 days. Log out of your own account first, or open it in a private window.</p>
+      <input class="input" readonly value="<%= repLink %>" onclick="this.select()" aria-label="Password link">
+      <button type="button" class="btn btn-secondary" data-copy="<%= repLink %>">Copy password link</button>
+      <% } else { %>
+      <form method="POST" action="/proposal/rep-login"><button class="btn btn-secondary"><%= repUser ? 'Get a new password link' : 'Create the login' %></button></form>
+      <% } %>
+    </section>
+    <% } %>
+  </main>
+  <script>
+    document.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-copy]'); if (!b) return;
+      navigator.clipboard.writeText(b.dataset.copy).then(function () { var t = b.textContent; b.textContent = 'Copied'; setTimeout(function () { b.textContent = t; }, 1500); }, function () { window.prompt('Copy this link', b.dataset.copy); });
+    });
+    document.addEventListener('submit', function (e) {
+      if (e.target.dataset.confirm && !confirm(e.target.dataset.confirm)) return e.preventDefault();
+      if (e.target.id === 'offer') { var s = document.getElementById('send'); s.disabled = true; s.textContent = 'Sending...'; }
+    });
+    window.addEventListener('pageshow', function () { var s = document.getElementById('send'); s.disabled = false; s.textContent = 'Send offer'; });
+  </script>
+</body>
+</html>

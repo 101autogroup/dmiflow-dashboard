@@ -53,8 +53,10 @@ router.post('/login', requireGuest, async (req, res) => {
 
     // Create session
     req.session.user = user.toSafeObject();
-    
-    res.redirect(req.session.user.isDemo ? '/owners' : '/dashboard');
+    const back = req.session.returnTo === '/proposal' && ['rep', 'admin'].includes(user.role);
+    delete req.session.returnTo;
+
+    res.redirect(back ? '/proposal' : req.session.user.isDemo ? '/owners' : '/dashboard');
   } catch (error) {
     console.error('Login error:', error);
     res.render('auth/login', {

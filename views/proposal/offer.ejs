@@ -1,0 +1,43 @@
+<%- include('head', { t: 'Your offer' }) %>
+<body class="min-h-screen bg-surface-950 text-surface-100">
+  <main class="max-w-xl mx-auto px-4 py-10">
+    <span class="inline-flex items-center gap-3 mb-8"><img src="/brand/emilytix-mark.svg" alt="" class="w-10 h-10 rounded-full"><span class="font-display text-2xl font-bold text-white">emily<span class="text-brand-500">tix</span></span></span>
+    <h1 class="text-3xl font-bold text-white">Your offer for <%= p.dealership %></h1>
+    <p class="text-surface-300 mt-2">Prepared for <%= p.contactName %> by <%= p.repName %>.</p>
+
+    <% if (error) { %><div class="mt-6 p-4 bg-amber-500/10 border border-amber-500/20 rounded-lg text-sm text-amber-400" role="alert"><%= error %></div><% } %>
+
+    <div class="card mt-6">
+      <ul class="space-y-4">
+        <% p.products.forEach(k => { %>
+        <li><p class="font-semibold text-white"><%= svc.PRODUCTS[k].name %></p><p class="text-sm text-surface-300 mt-0.5"><%= svc.PRODUCTS[k].line %></p></li>
+        <% }) %>
+      </ul>
+      <dl class="mt-6 pt-5 border-t border-white/10 space-y-3 tabular-nums">
+        <div class="flex justify-between gap-4"><dt class="text-surface-300">One-time setup, due today</dt><dd class="font-bold text-white"><%= svc.money(p.setupCents) %></dd></div>
+        <div class="flex justify-between gap-4"><dt class="text-surface-300">Monthly, starting day 31</dt><dd class="font-bold text-white"><%= svc.money(p.monthlyCents) %></dd></div>
+      </dl>
+      <p class="text-sm text-surface-400 mt-5">Month-to-month. Cancel before day 31 and you never pay a monthly fee. The setup fee is non-refundable.<% if (p.products.includes('radar')) { %> The 50-buyer guarantee for qualifying stores is in the agreement, Section A4.<% } %></p>
+    </div>
+
+    <% if (p.status === 'paid') { %>
+    <p class="mt-6 text-emerald-400 font-semibold">Payment received. Thank you.</p>
+    <a href="<%= svc.TERMS_URL %>" class="btn btn-primary w-full mt-4 !py-4 !text-base">Continue to the agreement</a>
+    <% } else { %>
+    <h2 class="text-lg font-bold text-white mt-8">How would you like to pay?</h2>
+    <% if (svc.cardEnabled()) { %>
+    <form method="POST" action="/offer/<%= p.token %>/card" class="mt-4"><button class="btn btn-primary w-full !py-4 !text-base">Pay by card</button></form>
+    <p class="text-sm text-surface-400 mt-2">Secure checkout by Stripe, then you sign the agreement.</p>
+    <% } %>
+    <% if (p.status === 'check') { %>
+    <p class="mt-5 text-surface-300">You chose to pay by check. We'll contact you to arrange it.</p>
+    <a href="<%= svc.TERMS_URL %>" class="btn btn-secondary w-full mt-3 !py-4 !text-base">Continue to the agreement</a>
+    <% } else { %>
+    <form method="POST" action="/offer/<%= p.token %>/check" class="mt-4"><button class="btn btn-secondary w-full !py-4 !text-base">Pay by check instead</button></form>
+    <p class="text-sm text-surface-400 mt-2">Go straight to the agreement. We'll contact you to arrange the check.</p>
+    <% } %>
+    <% } %>
+    <p class="text-sm text-surface-400 mt-10">Questions? Email <a class="text-brand-300 underline" href="mailto:sales@emilytix.com">sales@emilytix.com</a>.<% if (svc.isOpen(p) && p.status !== 'check') { %> This offer is good until <%= svc.day(p.expiresAt) %>.<% } %></p>
+  </main>
+</body>
+</html>

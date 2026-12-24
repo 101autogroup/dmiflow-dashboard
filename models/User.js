@@ -20,7 +20,7 @@ const userSchema = new mongoose.Schema({
   },
   role: {
     type: String,
-    enum: ['admin', 'user'],
+    enum: ['admin', 'user', 'rep'], // rep: sales team, sees only /proposal
     default: 'user'
   },
   assignedAgentIds: [{

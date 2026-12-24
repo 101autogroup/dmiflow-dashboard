@@ -198,7 +198,10 @@ async function checkoutUrl(p) {
     if (r.session && r.session.status === 'open' && r.session.url) return r.session.url;
     n = p.stripeSessionId;
   }
-  const s = await stripe.createSession(sessionParams(p), `offer-${p._id}-${n}`.slice(0, 250));
+  // Same order twice (double click) gives one session; a changed order gets a new key, or Stripe would refuse it for 24h
+  const params = sessionParams(p);
+  const sig = crypto.createHash('sha256').update(JSON.stringify(params)).digest('hex').slice(0, 12);
+  const s = await stripe.createSession(params, `offer-${p._id}-${n}-${sig}`.slice(0, 250));
   p.stripeSessionId = s.id;
   await p.save();
   return s.url;

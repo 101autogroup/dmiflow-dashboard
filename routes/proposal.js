@@ -101,7 +101,8 @@ router.post('/:id/cancel', async (req, res, next) => {
 router.post('/:id/check-received', requireAdmin, async (req, res, next) => {
   try {
     const p = await load(req, res); if (!p) return;
-    await Proposal.updateOne({ _id: p._id, status: 'check' }, { $set: { status: 'paid', paidBy: 'check', paidAt: new Date() } });
+    const won = await Proposal.findOneAndUpdate({ _id: p._id, status: 'check' }, { $set: { status: 'paid', paidBy: 'check', paidAt: new Date() } }, { new: true });
+    if (won) await svc.notifyAccepted(won, 'received');
     return res.redirect('/proposal');
   } catch (err) { return next(err); }
 });

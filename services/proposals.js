@@ -101,19 +101,26 @@ async function sendOffer(p, again) {
   await p.save();
 }
 
-/** Tells GHL and sales@ that a dealer accepted. Never blocks the dealer. */
+/**
+ * Tells GHL and sales@ what a dealer did. Never blocks the dealer.
+ * how: 'card' (paid), 'check' (will pay by check) or 'received' (Christian got the check).
+ * GHL gets the tag offer-paid or offer-check; offer-paid starts the onboarding workflow.
+ */
 async function notifyAccepted(p, how) {
   const first = new Date((p.paidAt || new Date()).getTime() + TRIAL_DAYS * 86400000);
-  const lines = [summary(p), '', how === 'card'
+  const lines = [summary(p), '', how === 'received'
+    ? `Check received. Onboarding has started. Monthly billing is not in Stripe, so invoice ${money(p.monthlyCents)}/mo by hand from day 31.`
+    : how === 'card'
     ? `Paid by card in Stripe. First monthly charge: ${p.monthlyCents ? day(first) : 'none'}.`
     : `PAY BY CHECK: collect ${money(p.setupCents)} for setup. Monthly billing is not in Stripe, so invoice ${money(p.monthlyCents)}/mo by hand from day 31.`];
   if (how === 'card' && p.monthlyCents && p.products.includes('radar')) lines.push('If this store qualifies for the 50-buyer guarantee and Radar has not found 50 buyers by then, pause the subscription in Stripe before that date.');
-  lines.push('', 'They were sent to the agreement page to sign.');
+  if (how !== 'received') lines.push('', 'They were sent to the agreement page to sign.');
+  if (how === 'check') lines.push(`When the check arrives, press "Check received" at ${base()}/proposal to start their onboarding.`);
   try {
     await post(ACCEPTED_WEBHOOK, {
-      how, dealership: p.dealership, name: p.contactName, email: p.email, phone: p.phone, rep: p.repName,
+      how: how === 'check' ? 'check' : 'paid', dealership: p.dealership, name: p.contactName, email: p.email, phone: p.phone, rep: p.repName,
       products: names(p).join(', '), setup: money(p.setupCents), monthly: money(p.monthlyCents),
-      alert_subject: `${how === 'card' ? 'PAID' : 'PAY BY CHECK'}: ${p.dealership} - ${money(p.setupCents)} setup, ${money(p.monthlyCents)}/mo (${p.repName})`,
+      alert_subject: `${{ card: 'PAID', check: 'PAY BY CHECK', received: 'CHECK RECEIVED' }[how]}: ${p.dealership} - ${money(p.setupCents)} setup, ${money(p.monthlyCents)}/mo (${p.repName})`,
       alert_text: lines.join('\n')
     });
   } catch (e) {

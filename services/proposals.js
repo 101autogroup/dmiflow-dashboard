@@ -121,7 +121,7 @@ async function notifyAccepted(p, how) {
     ? `Paid by card in Stripe. First monthly charge: ${p.monthlyCents ? day(first) : 'none'}.`
     : `PAY BY CHECK: collect ${money(p.setupCents)} for setup. Monthly billing is not in Stripe, so invoice ${money(p.monthlyCents)}/mo by hand from day 31.`];
   if (how !== 'received') lines.push('', 'They were sent to the agreement page to sign. Onboarding starts by itself once they have signed and paid.');
-  if (how === 'check') lines.push(`When the check arrives, press "Check received" at ${base()}/proposal. Onboarding starts once it is received and the agreement is signed.`);
+  if (how === 'check') lines.push(`When the check arrives, press "Check received" at ${base()}/proposal (your own admin login, not the sales team login). Onboarding starts once it is received and the agreement is signed.`);
   try {
     await post(ACCEPTED_WEBHOOK, {
       how: how === 'check' ? 'check' : 'paid', dealership: p.dealership, name: p.contactName, email: p.email, phone: p.phone, rep: p.repName,

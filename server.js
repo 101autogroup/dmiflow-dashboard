@@ -102,7 +102,7 @@ app.use(session({
 
 // Demo accounts: end the session once the demo expires, and keep demo users
 // on Buyer Radar (no calls, agents, visitors, settings or exports)
-const DEMO_PATHS = /^\/(owners(\/?$|\/person\/)|demo(\/|$)|logout$)/;
+const DEMO_PATHS = /^\/(owners(\/?$|\/person\/)|demo(\/|$)|proposal(\/|$)|logout$)/; // /proposal refuses them with its own sales login
 app.use((req, res, next) => {
   const u = req.session.user;
   if (!u || !u.isDemo) return next();

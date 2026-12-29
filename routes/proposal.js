@@ -12,10 +12,9 @@ const router = express.Router();
 const REP_LOGIN = 'reps@emilytix.com'; // shared team login; a username, no mailbox needed
 const MAX_PER_DAY = 100;
 
+const canSell = u => !!u && ['rep', 'admin'].includes(u.role) && !(u.demo && u.demo.isDemo);
+
 router.use((req, res, next) => {
-  const u = req.session.user;
-  if (!u) { req.session.returnTo = '/proposal'; return res.redirect('/login'); }
-  if (u.role !== 'rep' && u.role !== 'admin') return res.status(403).render('error', { title: 'Access Denied', message: 'You do not have permission to access this page.' });
   // Cookies are SameSite=None in production, so refuse posts from other sites
   if (req.method === 'POST') {
     let host = '';
@@ -23,6 +22,40 @@ router.use((req, res, next) => {
     if (host !== req.headers.host) return res.status(403).send('Please send this from the proposal page.');
   }
   next();
+});
+
+// The sales team has its own sign-in. Client and demo logins are refused here.
+const loginPage = (res, status, error) => res.status(status).render('auth/login', { title: 'Sales team login', error, sales: true });
+
+router.get('/login', (req, res) => loginPage(res, 200, null));
+
+router.post('/login', async (req, res, next) => {
+  try {
+    const email = String(req.body.email || '').trim().toLowerCase();
+    const password = String(req.body.password || '');
+    const user = email && password ? await User.findOne({ email }) : null;
+    if (!user || !(await user.comparePassword(password))) return loginPage(res, 401, 'Invalid email or password');
+    if (!canSell(user)) return loginPage(res, 403, 'This page is for the Emilytix sales team only. Client logins do not work here.');
+    user.lastLogin = new Date();
+    await user.save();
+    return req.session.regenerate(err => {
+      if (err) return next(err);
+      req.session.user = user.toSafeObject();
+      return res.redirect('/proposal');
+    });
+  } catch (err) { return next(err); }
+});
+
+// Everything below needs a sales or admin account. The role is read fresh each time,
+// so taking it away works at once, not when the session ends.
+router.use(async (req, res, next) => {
+  try {
+    const s = req.session.user;
+    const u = s ? await User.findById(s.id).select('role demo.isDemo').lean() : null;
+    if (!canSell(u)) return res.redirect('/proposal/login');
+    s.role = u.role;
+    return next();
+  } catch (err) { return next(err); }
 });
 
 async function page(req, res, status, opts) {

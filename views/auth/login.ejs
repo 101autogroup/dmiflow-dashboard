@@ -1,9 +1,9 @@
-<!DOCTYPE html>
+<% const isSales = typeof sales !== 'undefined' && sales; %><!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Login | Emilytix</title>
+  <title><%= title %> | Emilytix</title>
   <link rel="stylesheet" href="/css/output.css">
 <link rel="icon" href="/favicon.ico" sizes="48x48">
 <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png">
@@ -23,8 +23,8 @@
     <!-- Logo -->
     <div class="text-center mb-8">
       <div class="inline-flex items-center gap-3 mb-6"><img src="/brand/emilytix-mark.svg" alt="" class="w-10 h-10 rounded-full"><span class="font-display text-2xl font-bold text-white">emily<span class="text-brand-500">tix</span></span></div>
-      <h1 class="text-2xl font-bold text-surface-50">Welcome back</h1>
-      <p class="text-surface-400 mt-2">Sign in to your Emilytix account</p>
+      <h1 class="text-2xl font-bold text-surface-50"><%= isSales ? 'Sales team login' : 'Welcome back' %></h1>
+      <p class="text-surface-400 mt-2"><%= isSales ? 'For Emilytix sales reps only' : 'Sign in to your Emilytix account' %></p>
     </div>
 
     <!-- Login card -->
@@ -40,7 +40,7 @@
       </div>
       <% } %>
 
-      <form action="/login" method="POST" class="space-y-5">
+      <form action="<%= isSales ? '/proposal/login' : '/login' %>" method="POST" class="space-y-5">
         <div>
           <label for="email" class="label">Email</label>
           <input 
@@ -73,13 +73,15 @@
       </form>
 
       <div class="mt-6 text-center">
-        <p class="text-surface-400 text-sm mb-2">
+        <% if (isSales) { %><p class="text-surface-400 text-sm">
+          Emilytix client? <a href="/login" class="text-brand-400 hover:text-brand-300 font-medium">Sign in here</a>
+        </p><% } else { %><p class="text-surface-400 text-sm mb-2">
           Car dealer? <a href="/demo" class="text-brand-400 hover:text-brand-300 font-medium">Try Buyer Radar free</a>
         </p>
         <p class="text-surface-400 text-sm">
           Need access? Contact
           <a href="mailto:sales@emilytix.com" class="text-brand-400 hover:text-brand-300 font-medium">sales@emilytix.com</a>
-        </p>
+        </p><% } %>
       </div>
     </div>
   </div>

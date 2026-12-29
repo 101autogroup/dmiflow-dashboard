@@ -14,10 +14,14 @@
         <% }) %>
       </ul>
       <dl class="mt-6 pt-5 border-t border-white/10 space-y-3 tabular-nums">
-        <div class="flex justify-between gap-4"><dt class="text-surface-300">One-time setup, due today</dt><dd class="font-bold text-white"><%= svc.money(p.setupCents) %></dd></div>
+        <div class="flex justify-between gap-4"><dt class="text-surface-300"><%= svc.todayLabel(p) %>, due today</dt><dd class="font-bold text-white"><%= svc.money(p.setupCents) %></dd></div>
         <div class="flex justify-between gap-4"><dt class="text-surface-300">Monthly, starting day 31</dt><dd class="font-bold text-white"><%= svc.money(p.monthlyCents) %></dd></div>
       </dl>
+      <% if (svc.hasGrow(p)) { %>
+      <p class="text-sm text-surface-400 mt-5">Grow is a 12-month agreement and its first month is due today. Ad spend is separate: you pay it directly to Meta and Google.<% if (p.products.length > 1) { %> Everything else is month-to-month: cancel it before day 31 and you never pay its monthly fee.<% } %> Setup fees are non-refundable.</p>
+      <% } else { %>
       <p class="text-sm text-surface-400 mt-5">Month-to-month. Cancel before day 31 and you never pay a monthly fee. The setup fee is non-refundable.</p>
+      <% } %>
     </div>
 
     <% if (p.status === 'paid') { %>

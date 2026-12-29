@@ -61,6 +61,12 @@
   .input {
     @apply w-full px-4 py-3 bg-surface-800/50 border border-surface-700/50 rounded-xl text-surface-100 placeholder:text-surface-500 focus:outline-none focus:ring-2 focus:ring-brand-500/40 focus:border-brand-500/60 transition-all duration-200;
   }
+  .chip {
+    @apply min-h-[44px] px-2 rounded-xl border border-white/15 text-sm font-semibold text-surface-200 tabular-nums transition-colors;
+  }
+  .chip[aria-pressed="true"] {
+    @apply bg-brand-500 border-brand-500 text-[#1c0e00];
+  }
   .label {
     @apply block text-sm font-medium text-surface-400 mb-2;
   }

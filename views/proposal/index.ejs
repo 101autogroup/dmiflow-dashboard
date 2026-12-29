@@ -1,6 +1,8 @@
 <%- include('head', { t: 'Send an offer' }) %>
 <%
-  const picked = [].concat(values.products || []);
+  const picked = [].concat(values.products || (error ? [] : ['radar'])); // Buyer Radar is the main product
+  const usd = n => '$' + n.toLocaleString('en-US');
+  const clearable = list.filter(p => p.status === 'canceled' || svc.expired(p)).length;
   const label = p => svc.expired(p) ? ['Expired', 'badge-default'] : ({
     sent: ['Sent', 'badge-info'], opened: ['Opened', 'badge-info'], check: ['Check pending', 'badge-warning'],
     paid: [p.paidBy === 'check' ? 'Paid by check' : 'Paid by card', 'badge-success'], canceled: ['Canceled', 'badge-default'] })[p.status];
@@ -33,37 +35,64 @@
     <div class="p-4 bg-amber-500/10 border border-amber-500/20 rounded-lg text-sm text-amber-400">Card payment is off until STRIPE_SECRET_KEY is added in Vercel. Dealers can only choose to pay by check for now.</div>
     <% } %>
 
-    <form action="/proposal" method="POST" class="card space-y-5" id="offer">
-      <div>
-        <label for="repName" class="label">Sales rep name</label>
-        <input id="repName" name="repName" class="input" required maxlength="80" value="<%= values.repName || '' %>">
-      </div>
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-5">
-        <div><label for="dealership" class="label">Dealership</label><input id="dealership" name="dealership" class="input" required maxlength="120" value="<%= values.dealership || '' %>"></div>
-        <div><label for="contactName" class="label">Contact name</label><input id="contactName" name="contactName" class="input" required maxlength="100" value="<%= values.contactName || '' %>"></div>
-        <div><label for="email" class="label">Dealer's email</label><input id="email" name="email" type="email" class="input" required maxlength="200" value="<%= values.email || '' %>"></div>
-        <div><label for="phone" class="label">Dealer's cell phone</label><input id="phone" name="phone" type="tel" class="input" required maxlength="40" value="<%= values.phone || '' %>"></div>
-      </div>
+    <form action="/proposal" method="POST" class="card space-y-6 [&_input]:scroll-mb-28" id="offer">
       <fieldset>
-        <legend class="label">Products</legend>
+        <legend class="label">1. What are they buying?</legend>
         <div class="space-y-2">
-          <% Object.keys(svc.PRODUCTS).forEach(k => { %>
-          <label class="flex items-start gap-3 p-3 rounded-xl border border-white/10 hover:bg-white/5 cursor-pointer">
-            <input type="checkbox" name="products" value="<%= k %>" class="mt-1 w-4 h-4 accent-brand-500" <%= picked.includes(k) ? 'checked' : '' %>>
-            <span><span class="block font-semibold text-white"><%= svc.PRODUCTS[k].name %></span><span class="block text-sm text-surface-400"><%= svc.PRODUCTS[k].line %></span></span>
-          </label>
+          <% Object.keys(svc.PRODUCTS).forEach(k => { const d = svc.PRODUCTS[k]; %>
+          <div class="rounded-xl border border-white/10 has-[:checked]:border-brand-500/60 has-[:checked]:bg-brand-500/5">
+            <label class="flex items-start gap-3 p-3.5 cursor-pointer">
+              <input type="checkbox" name="products" value="<%= k %>" data-today="<%= d.today %>" data-monthly="<%= d.monthly %>" class="mt-0.5 w-5 h-5 shrink-0 accent-brand-500" <%= picked.includes(k) ? 'checked' : '' %>>
+              <span class="min-w-0"><span class="block font-semibold text-white"><%= d.name %></span>
+                <span class="block text-sm text-brand-300 tabular-nums"><% if (d.from) { %>From <%= usd(d.monthly) %>/mo, starting today<% } else if (d.monthlyChoices) { %><%= usd(d.monthlyChoices[0]) %> to <%= usd(d.monthlyChoices[d.monthlyChoices.length - 1]) %>/mo from day 31<% } else { %><%= usd(d.today) %> today, then <%= usd(d.monthly) %>/mo from day 31<% } %></span>
+                <span class="hidden sm:block text-sm text-surface-400 mt-0.5"><%= d.line %></span></span>
+            </label>
+            <% if (d.monthlyChoices) { %>
+            <div class="flex gap-2 px-3.5 pb-3.5" data-choices="<%= k %>" role="group" aria-label="<%= d.name %> monthly price" hidden>
+              <% d.monthlyChoices.forEach(c => { %><button type="button" class="chip flex-1" data-choice="<%= c %>"><%= usd(c) %></button><% }) %>
+            </div>
+            <% } %>
+          </div>
           <% }) %>
         </div>
       </fieldset>
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-5">
-        <div><label for="setup" class="label">One-time setup price ($)</label><input id="setup" name="setup" class="input" inputmode="decimal" required placeholder="Example: 1,595" value="<%= values.setup || '' %>"></div>
-        <div><label for="monthly" class="label">Monthly price ($), starts on day 31</label><input id="monthly" name="monthly" class="input" inputmode="decimal" required placeholder="Example: 1,295" value="<%= values.monthly || '' %>"></div>
+
+      <fieldset>
+        <legend class="label">2. Price</legend>
+        <div class="grid grid-cols-2 gap-3">
+          <div><label for="setup" class="block text-sm text-surface-300 mb-1.5">Due today ($)</label><input id="setup" name="setup" class="input !text-xl font-bold tabular-nums" inputmode="decimal" autocomplete="off" required value="<%= values.setup || '' %>"></div>
+          <div><label for="monthly" class="block text-sm text-surface-300 mb-1.5">Monthly, day 31 ($)</label><input id="monthly" name="monthly" class="input !text-xl font-bold tabular-nums" inputmode="decimal" autocomplete="off" required value="<%= values.monthly || '' %>"></div>
+        </div>
+        <p class="text-sm text-surface-400 mt-2" id="priceNote" aria-live="polite">Tap a price to change it, or take a percentage off both.</p>
+        <div class="grid grid-cols-5 gap-2 mt-3" role="group" aria-label="Discount">
+          <% [0, 5, 10, 15, 20].forEach(d => { %><button type="button" class="chip" data-off="<%= d %>"><%= d ? d + '%' : 'None' %></button><% }) %>
+        </div>
+        <label class="flex items-center gap-3 mt-3 text-sm text-surface-300">Other discount
+          <input id="off" class="input !w-24 !py-2 !text-base" inputmode="decimal" autocomplete="off" maxlength="5" aria-label="Other discount, percent">%</label>
+      </fieldset>
+
+      <fieldset>
+        <legend class="label">3. Who is it for?</legend>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div><label for="dealership" class="label">Dealership</label><input id="dealership" name="dealership" class="input !text-base" required maxlength="120" autocomplete="off" autocapitalize="words" enterkeyhint="next" value="<%= values.dealership || '' %>"></div>
+          <div><label for="contactName" class="label">Contact name</label><input id="contactName" name="contactName" class="input !text-base" required maxlength="100" autocomplete="off" autocapitalize="words" enterkeyhint="next" value="<%= values.contactName || '' %>"></div>
+          <div><label for="email" class="label">Dealer's email</label><input id="email" name="email" type="email" class="input !text-base" required maxlength="200" autocomplete="off" enterkeyhint="next" value="<%= values.email || '' %>"></div>
+          <div><label for="phone" class="label">Dealer's cell phone</label><input id="phone" name="phone" type="tel" class="input !text-base" required maxlength="40" autocomplete="off" enterkeyhint="next" value="<%= values.phone || '' %>"></div>
+          <div class="sm:col-span-2"><label for="repName" class="label">Your name (sales rep)</label><input id="repName" name="repName" class="input !text-base" required maxlength="80" autocomplete="name" autocapitalize="words" enterkeyhint="done" value="<%= values.repName || '' %>"></div>
+        </div>
+      </fieldset>
+
+      <div class="sticky bottom-0 z-10 -mx-5 -mb-5 sm:-mx-6 sm:-mb-6 px-5 sm:px-6 py-3 flex items-center justify-between gap-4 bg-surface-900 border-t border-white/10 rounded-b-2xl" style="padding-bottom:max(.75rem,env(safe-area-inset-bottom))">
+        <p class="text-sm text-surface-300 tabular-nums leading-snug min-w-0" id="total"></p>
+        <button class="btn btn-primary shrink-0 !px-6 !py-3.5 !text-base" id="send">Send offer</button>
       </div>
-      <button class="btn btn-primary w-full sm:w-auto" id="send">Send offer</button>
     </form>
 
     <section>
-      <h2 class="text-lg font-bold text-white mb-3">Offers</h2>
+      <div class="flex items-center justify-between gap-4 mb-3">
+        <h2 class="text-lg font-bold text-white">Offers</h2>
+        <% if (isAdmin && clearable) { %><form method="POST" action="/proposal/clear"><button class="btn btn-ghost">Clear canceled and expired (<%= clearable %>)</button></form><% } %>
+      </div>
       <% if (!list.length) { %><p class="text-surface-400 text-sm">No offers yet. The first one you send will show up here.</p><% } else { %>
       <div class="space-y-3">
         <% list.forEach(p => { const b = label(p); %>
@@ -72,7 +101,7 @@
             <p class="font-semibold text-white"><%= p.dealership %> <span class="badge <%= b[1] %> ml-2"><%= b[0] %></span></p>
             <p class="text-sm text-surface-400 mt-1 break-words"><%= p.contactName %>, <%= p.email %></p>
             <p class="text-sm text-surface-300 mt-1"><%= svc.names(p).join(', ') %></p>
-            <p class="text-sm text-surface-300 mt-1 tabular-nums"><%= svc.money(p.setupCents) %> setup, <%= svc.money(p.monthlyCents) %>/mo</p>
+            <p class="text-sm text-surface-300 mt-1 tabular-nums"><%= svc.money(p.setupCents) %> <%= svc.dueWord(p) %>, <%= svc.money(p.monthlyCents) %>/mo</p>
             <p class="text-xs text-surface-400 mt-1">Sold by <span class="text-surface-200"><%= p.repName %></span>, <%= svc.day(p.createdAt) %><%= p.emailedAt ? '' : '. Email not sent' %></p>
           </div>
           <% if (svc.isOpen(p)) { %>
@@ -114,6 +143,49 @@
       if (e.target.id === 'offer') { var s = document.getElementById('send'); s.disabled = true; s.textContent = 'Sending...'; }
     });
     window.addEventListener('pageshow', function () { var s = document.getElementById('send'); s.disabled = false; s.textContent = 'Send offer'; });
+
+    // Suggested prices: ticking products or picking a discount fills in both totals; the rep can type over them
+    (function () {
+      var form = document.getElementById('offer'), setup = document.getElementById('setup'), monthly = document.getElementById('monthly');
+      var other = document.getElementById('off'), note = document.getElementById('priceNote'), total = document.getElementById('total'), rep = document.getElementById('repName');
+      var boxes = [].slice.call(form.querySelectorAll('[name=products]')), offs = [].slice.call(form.querySelectorAll('[data-off]')), off = 0;
+      function usd(n) { return '$' + n.toLocaleString('en-US', { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 }); }
+      function num(el) { var s = el.value.replace(/[$,\s]/g, ''); return /^\d+(\.\d{1,2})?$/.test(s) ? parseFloat(s) : null; }
+      function list() { var t = { today: 0, monthly: 0 }; boxes.forEach(function (b) { if (b.checked) { t.today += +b.dataset.today; t.monthly += +b.dataset.monthly; } }); return t; }
+      function cut(n) { return Math.round(n * (100 - off) / 100); }
+      function show() {
+        var l = list(), a = num(setup), m = num(monthly), edited = a !== cut(l.today) || m !== cut(l.monthly);
+        offs.forEach(function (b) { b.setAttribute('aria-pressed', !edited && +b.dataset.off === off); });
+        form.querySelectorAll('[data-choices]').forEach(function (g) {
+          var b = boxes.filter(function (x) { return x.value === g.dataset.choices; })[0];
+          g.hidden = !b.checked; g.style.display = b.checked ? '' : 'none';
+          g.querySelectorAll('[data-choice]').forEach(function (c) { c.setAttribute('aria-pressed', c.dataset.choice === b.dataset.monthly); });
+        });
+        var sug = usd(l.today) + ' today, ' + usd(l.monthly) + '/mo';
+        note.textContent = !boxes.some(function (b) { return b.checked; }) ? 'Check at least one product.'
+          : edited ? 'Your own price. Suggested: ' + sug + '. Tap None to go back to it.'
+          : off ? off + '% off the suggested ' + sug + '.'
+          : 'Suggested price. Tap a number to change it, or take a percentage off both.';
+        total.textContent = '';
+        if (a !== null && m !== null) {
+          var b = document.createElement('b'); b.className = 'block text-white text-base'; b.textContent = usd(a) + ' today';
+          total.append(b, 'then ' + usd(m) + '/mo from day 31');
+        }
+      }
+      function fill() { var l = list(); setup.value = cut(l.today).toLocaleString('en-US'); monthly.value = cut(l.monthly).toLocaleString('en-US'); show(); }
+      form.addEventListener('change', function (e) { if (e.target.name === 'products') fill(); });
+      form.addEventListener('click', function (e) {
+        var c = e.target.closest('[data-choice]'), d = e.target.closest('[data-off]');
+        if (c) { form.querySelector('[name=products][value=' + c.parentNode.dataset.choices + ']').dataset.monthly = c.dataset.choice; fill(); }
+        if (d) { off = +d.dataset.off; other.value = ''; fill(); }
+      });
+      other.addEventListener('input', function () { var n = num(other); off = n === null ? 0 : Math.min(n, 100); fill(); });
+      [setup, monthly].forEach(function (el) { el.addEventListener('input', show); el.addEventListener('focus', function () { el.select(); }); });
+      // Remember the rep on this phone
+      try { if (!rep.value) rep.value = localStorage.getItem('repName') || ''; form.addEventListener('submit', function () { localStorage.setItem('repName', rep.value); }); } catch (e) { /* private mode */ }
+      if (setup.value || monthly.value) show(); else fill();
+      window.addEventListener('pageshow', show);
+    })();
   </script>
 </body>
 </html>

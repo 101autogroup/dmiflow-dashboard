@@ -26,7 +26,7 @@ router.use((req, res, next) => {
 });
 
 async function page(req, res, status, opts) {
-  let list = await Proposal.find().sort({ createdAt: -1 }).limit(200);
+  let list = await Proposal.find({ clearedAt: null }).sort({ createdAt: -1 }).limit(200);
   // Catch dealers who paid but closed the tab before coming back to us
   const waiting = list.filter(p => p.stripeSessionId && svc.isOpen(p)).slice(0, 15);
   await Promise.all(waiting.map(async p => {
@@ -69,6 +69,18 @@ async function load(req, res) {
   if (!p) res.redirect('/proposal');
   return p;
 }
+
+// Hides canceled and expired offers from the list. Nothing is deleted; open and paid offers stay.
+router.post('/clear', requireAdmin, async (req, res, next) => {
+  try {
+    const now = new Date();
+    const r = await Proposal.updateMany(
+      { clearedAt: null, $or: [{ status: 'canceled' }, { status: { $in: ['sent', 'opened'] }, expiresAt: { $lt: now } }] },
+      { $set: { clearedAt: now } });
+    req.session.proposalFlash = { ok: true, text: `Cleared ${r.modifiedCount} canceled or expired offer${r.modifiedCount === 1 ? '' : 's'}.` };
+    return res.redirect('/proposal');
+  } catch (err) { return next(err); }
+});
 
 router.post('/:id/resend', async (req, res, next) => {
   try {

@@ -19,6 +19,7 @@ const proposalSchema = new mongoose.Schema({
   paidAt: Date,
   paidBy: { type: String, enum: ['', 'card', 'check'], default: '' },
   canceledAt: Date,
+  clearedAt: Date, // hidden from the list on /proposal, kept for the record
   expiresAt: { type: Date, required: true },
   stripeSessionId: { type: String, default: '' },
   stripeSubscriptionId: { type: String, default: '' },
